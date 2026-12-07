@@ -1,6 +1,6 @@
 "use client";
 
-import { createElement, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, type ReactNode, type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 
 /** One SVG child as [tag, attributes, children?] on a 24×24 grid (Lucide's icon node format). */
 export type FlowIconShape = readonly [tag: string, attrs: object, children?: readonly FlowIconShape[]];
@@ -19,14 +19,26 @@ export type FlowNode = {
   /** Fixed icon colour, such as a brand colour. By default the icon follows the theme. */
   iconColor?: string;
 };
+/** What travels along the lines in a step, in place of the plain dot: an icon in a bubble, a short word, or both. */
+export type FlowCarry = {
+  icon?: FlowIcon;
+  /** One or two words, drawn above the moving icon or dot */
+  text?: string;
+  /** Fixed icon colour. By default the accent colour. */
+  iconColor?: string;
+};
 export type FlowStep = {
   /** Edges that carry a moving dot in this step: [fromId, toId] */
   edges: [string, string][];
   /** Extra nodes to highlight (e.g. a summary step with no edges) */
   nodes?: string[];
   text: string;
+  /** What moves along this step's edges. Default: a plain dot. */
+  carry?: FlowCarry;
 };
-export type FlowSpec = { nodes: FlowNode[]; steps: FlowStep[] };
+/** A short word on a line, such as "order" or "reply" */
+export type FlowEdgeLabel = { from: string; to: string; text: string };
+export type FlowSpec = { nodes: FlowNode[]; steps: FlowStep[]; edgeLabels?: FlowEdgeLabel[] };
 
 /** Text of the controls. Defaults: Thai play/pause, English screen-reader labels. */
 export type FlowLabels = {
@@ -53,6 +65,8 @@ type Props = {
    * The first frame (drawn before the page's JavaScript runs) flips at 600px whatever this is.
    */
   narrowAt?: number;
+  /** Draw an arrowhead at the end of each line */
+  arrows?: boolean;
   ariaLabel?: string;
   labels?: FlowLabels;
   className?: string;
@@ -62,6 +76,12 @@ const NODE_H = 40;
 const ICON = 18;
 /** Room the icon takes at the left of a node: padding + icon + gap */
 const ICON_ROOM = 12 + ICON + 6;
+/** Moving bubble: radius and icon size */
+const CARRY_R = 13;
+const CARRY_ICON = 16;
+/** Edge labels: rough width per character at 12px, and the shortest line that gets one */
+const LABEL_CHAR_W = 6.5;
+const LABEL_MIN_GAP = 24;
 /** Sizes of the first frame, before the box is measured: wide and narrow (vertical) */
 const PRE_WIDE_W = 960;
 const PRE_ROW_H = 100;
@@ -96,12 +116,46 @@ function Icon({ icon, x, y, size, color }: { icon: FlowIcon; x: number; y: numbe
   );
 }
 
+/** The thing that moves along a line, drawn around (0, 0) */
+function Carry({ carry }: { carry?: FlowCarry }) {
+  const icon = carry?.icon;
+  return (
+    <>
+      {icon ? (
+        <>
+          <circle r={CARRY_R} className="fd-carry-bg" />
+          <Icon icon={icon} x={-CARRY_ICON / 2} y={-CARRY_ICON / 2} size={CARRY_ICON} color={carry?.iconColor} />
+        </>
+      ) : (
+        <circle r={5} />
+      )}
+      {carry?.text && (
+        <text y={icon ? -CARRY_R - 6 : -10} textAnchor="middle" className="fd-carry-text">
+          {carry.text}
+        </text>
+      )}
+    </>
+  );
+}
+
+type Edge = {
+  key: string;
+  d: string;
+  /** Where the line meets its target node; its label sits just before it, where the curve runs straight */
+  end: { x: number; y: number };
+  /** true when the line runs mostly left-right */
+  across: boolean;
+  /** Length of the line between the two nodes, along its main direction */
+  gap: number;
+  /** true when both nodes are on one row (left-right) or one column (up-down), so the line is straight */
+  straight: boolean;
+};
 type Layout = {
   w: number;
   h: number;
   pos: Record<string, { x: number; y: number }>;
   nw: number;
-  edges: { key: string; d: string }[];
+  edges: Edge[];
   icons: boolean;
 };
 
@@ -122,24 +176,35 @@ function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): L
     const c = narrow ? node.row : node.col, r = narrow ? node.col : node.row;
     pos[node.id] = { x: cw * (c + 0.5), y: rh * (r + 0.5) };
   }
-  const edges: { key: string; d: string }[] = [];
+  const edges: Edge[] = [];
   const seen = new Set<string>();
-  for (const s of spec.steps)
-    for (const [a, b] of s.edges) {
-      const key = `${a}>${b}`;
-      if (seen.has(key) || !pos[a] || !pos[b]) continue;
-      seen.add(key);
-      const A = pos[a], B = pos[b], dx = B.x - A.x, dy = B.y - A.y;
-      let d: string;
-      if (Math.abs(dx) >= Math.abs(dy)) {
-        const g = Math.sign(dx) || 1, sx = A.x + (g * nw) / 2, ex = B.x - (g * nw) / 2, m = (sx + ex) / 2;
-        d = `M${sx},${A.y} C${m},${A.y} ${m},${B.y} ${ex},${B.y}`;
-      } else {
-        const g = Math.sign(dy) || 1, sy = A.y + (g * NODE_H) / 2, ey = B.y - (g * NODE_H) / 2, m = (sy + ey) / 2;
-        d = `M${A.x},${sy} C${A.x},${m} ${B.x},${m} ${B.x},${ey}`;
-      }
-      edges.push({ key, d });
+  for (const [a, b] of spec.steps.flatMap((s) => s.edges)) {
+    const key = `${a}>${b}`;
+    if (seen.has(key) || !pos[a] || !pos[b]) continue;
+    seen.add(key);
+    const A = pos[a], B = pos[b], dx = B.x - A.x, dy = B.y - A.y;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      const g = Math.sign(dx) || 1, sx = A.x + (g * nw) / 2, ex = B.x - (g * nw) / 2, m = (sx + ex) / 2;
+      edges.push({
+        key,
+        d: `M${sx},${A.y} C${m},${A.y} ${m},${B.y} ${ex},${B.y}`,
+        end: { x: ex, y: B.y },
+        across: true,
+        gap: Math.abs(ex - sx),
+        straight: A.y === B.y,
+      });
+    } else {
+      const g = Math.sign(dy) || 1, sy = A.y + (g * NODE_H) / 2, ey = B.y - (g * NODE_H) / 2, m = (sy + ey) / 2;
+      edges.push({
+        key,
+        d: `M${A.x},${sy} C${A.x},${m} ${B.x},${m} ${B.x},${ey}`,
+        end: { x: B.x, y: ey },
+        across: false,
+        gap: Math.abs(ey - sy),
+        straight: A.x === B.x,
+      });
     }
+  }
   return { w, h, pos, nw, edges, icons };
 }
 
@@ -147,6 +212,7 @@ type FigureProps = {
   spec: FlowSpec;
   layout: Layout;
   ariaLabel: string;
+  arrows: boolean;
   onNodes: Set<string>;
   onEdges: Set<string>;
   className?: string;
@@ -155,15 +221,70 @@ type FigureProps = {
   pathRef?: (key: string) => Ref<SVGPathElement>;
 };
 
-function Figure({ spec, layout, ariaLabel, onNodes, onEdges, className, dots, pathRef }: FigureProps) {
+function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, dots, pathRef }: FigureProps) {
+  // Marker ids must be unique on the page; useId's own characters are not all safe inside url(#...).
+  const id = `fd${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  // Labels name lines that a step moves along; a label for any other pair is not drawn.
+  const edgeLabel = new Map((spec.edgeLabels ?? []).map((l) => [`${l.from}>${l.to}`, l.text]));
   return (
     <svg viewBox={`0 0 ${layout.w} ${layout.h}`} role="img" aria-label={ariaLabel} className={className}>
+      {arrows && (
+        <defs>
+          {["", "-on"].map((s) => (
+            <marker
+              key={s}
+              id={`${id}${s}`}
+              viewBox="0 0 10 10"
+              refX={10}
+              refY={5}
+              markerWidth={8}
+              markerHeight={8}
+              markerUnits="userSpaceOnUse"
+              orient="auto"
+            >
+              <path d="M0,1 L10,5 L0,9 z" className={s ? "fd-arrow on" : "fd-arrow"} />
+            </marker>
+          ))}
+        </defs>
+      )}
       <g>
-        {layout.edges.map(({ key, d }) => (
-          <path key={key} ref={pathRef?.(key)} d={d} className={onEdges.has(key) ? "fd-edge on" : "fd-edge"} />
-        ))}
+        {layout.edges.map(({ key, d }) => {
+          const on = onEdges.has(key);
+          return (
+            <path
+              key={key}
+              ref={pathRef?.(key)}
+              d={d}
+              className={on ? "fd-edge on" : "fd-edge"}
+              markerEnd={arrows ? `url(#${id}${on ? "-on" : ""})` : undefined}
+            />
+          );
+        })}
       </g>
-      {dots && <g>{dots}</g>}
+      <g>
+        {layout.edges.map(({ key, end, across, gap, straight }) => {
+          const text = edgeLabel.get(key);
+          // A straight left-right line holds its label between the two nodes, so the label must fit there.
+          // Curved and up-down lines have their label off to the side, over empty grid space.
+          const need = across && straight ? text ? text.length * LABEL_CHAR_W + 24 : 0 : LABEL_MIN_GAP;
+          if (!text || gap < need) return null;
+          // Near the arrowhead, where lines that fan out from one node are apart, so their labels do not overlap.
+          // Above a left-right line; beside an up-down one, on the side away from where the line comes in.
+          const from = layout.pos[key.split(">")[0]] ?? end;
+          const back = across ? (end.x > from.x ? -12 : 12) : from.x > end.x + 1 ? -8 : 8;
+          return (
+            <text
+              key={key}
+              x={end.x + back}
+              y={across ? end.y - 8 : end.y - 10}
+              textAnchor={back < 0 ? "end" : "start"}
+              className={onEdges.has(key) ? "fd-elabel on" : "fd-elabel"}
+            >
+              {text}
+            </text>
+          );
+        })}
+      </g>
       <g>
         {spec.nodes.map((node) => {
           const p = layout.pos[node.id];
@@ -181,6 +302,8 @@ function Figure({ spec, layout, ariaLabel, onNodes, onEdges, className, dots, pa
           );
         })}
       </g>
+      {/* Moving things go on top, so a bubble passing a node stays readable */}
+      {dots && <g>{dots}</g>}
     </svg>
   );
 }
@@ -191,6 +314,7 @@ export default function FlowDiagram({
   travelMs = 2000,
   holdMs = 1200,
   narrowAt = 600,
+  arrows = true,
   ariaLabel = "Animated flow diagram",
   labels,
   className,
@@ -206,7 +330,7 @@ export default function FlowDiagram({
 
   // refs used by the animation loop (no re-render per frame)
   const pathRefs = useRef<Record<string, SVGPathElement | null>>({});
-  const dotRefs = useRef<(SVGCircleElement | null)[]>([]);
+  const dotRefs = useRef<(SVGGElement | null)[]>([]);
   const t = useRef(0);
 
   const n = spec.steps.length;
@@ -278,8 +402,7 @@ export default function FlowDiagram({
         if (!dot || !path) return;
         if (t.current <= 0 || p >= 1) { dot.style.opacity = "0"; return; }
         const pt = path.getPointAtLength(e * path.getTotalLength());
-        dot.setAttribute("cx", String(pt.x));
-        dot.setAttribute("cy", String(pt.y));
+        dot.setAttribute("transform", `translate(${pt.x},${pt.y})`);
         dot.style.opacity = "1";
       });
     };
@@ -301,7 +424,7 @@ export default function FlowDiagram({
   const onNodes = new Set(current.nodes ?? []);
   for (const [a, b] of current.edges) { onNodes.add(a); onNodes.add(b); }
   const onEdges = new Set(current.edges.map(([a, b]) => `${a}>${b}`));
-  const common = { spec, ariaLabel, onNodes, onEdges };
+  const common = { spec, ariaLabel, arrows, onNodes, onEdges };
 
   return (
     <div
@@ -318,7 +441,9 @@ export default function FlowDiagram({
             layout={layout}
             pathRef={(key) => (el) => { pathRefs.current[key] = el; }}
             dots={current.edges.map((_, i) => (
-              <circle key={`${step}-${i}`} ref={(el) => { dotRefs.current[i] = el; }} r={5} className="fd-dot" />
+              <g key={`${step}-${i}`} ref={(el) => { dotRefs.current[i] = el; }} className="fd-dot">
+                <Carry carry={current.carry} />
+              </g>
             ))}
           />
         ) : (

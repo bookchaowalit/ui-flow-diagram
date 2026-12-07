@@ -22,6 +22,19 @@
 .fd-edge { fill: none; stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
 .fd-edge.on { stroke: var(--fd-acc); }
 .fd-dot { fill: var(--fd-acc); opacity: 0; }
+/* Moving bubble (a step's carry) and its word */
+.fd-dot > .fd-carry-bg { fill: var(--fd-box); stroke: var(--fd-acc); stroke-width: 1.5; }
+.fd-dot .fd-icon { color: var(--fd-acc); }
+.fd-carry-text, .fd-elabel {
+  font-size: 12px; font-weight: 600; font-family: inherit;
+  paint-order: stroke; stroke: var(--fd-box); stroke-width: 4px; stroke-linejoin: round;
+}
+.fd-carry-text { fill: var(--fd-acc); }
+/* Arrowheads and words on lines follow their line's colour */
+.fd-arrow { fill: var(--fd-line); }
+.fd-arrow.on { fill: var(--fd-acc); }
+.fd-elabel { fill: var(--fd-mute); transition: fill .3s; }
+.fd-elabel.on { fill: var(--fd-acc); }
 .fd-node > rect { fill: var(--fd-box); stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
 .fd-node > text { fill: var(--fd-mute); font-size: 14px; font-weight: 600; font-family: inherit; transition: fill .3s; }
 .fd-node.on > rect { stroke: var(--fd-acc); }
@@ -54,5 +67,5 @@
 .fd .fd-dots button[aria-current="true"]::after { background: var(--fd-acc); inset: 9px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .fd-edge, .fd-node > rect, .fd-node > text, .fd-icon { transition: none; }
+  .fd-edge, .fd-node > rect, .fd-node > text, .fd-icon, .fd-elabel { transition: none; }
 }
