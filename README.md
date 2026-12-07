@@ -7,7 +7,7 @@ A minimal animated flow diagram for React 18+. Boxes, lines, and a dot that trav
 Install it from GitHub by tag:
 
 ```bash
-npm i github:bookchaowalit/ui-flow-diagram#v0.4.0
+npm i github:bookchaowalit/ui-flow-diagram#v0.5.0
 ```
 
 npm runs `prepare`, which builds `dist/` during install. The repository is public, so this works on Vercel and in CI with no token.
@@ -56,14 +56,19 @@ Fuller examples are in [examples/requestFlow.ts](examples/requestFlow.ts) and, w
 | `labels` | Thai play/pause, English screen-reader labels | text of the controls: `{ play, pause, prev, next, step: (n) => string }` |
 | `className` | | extra class on the root |
 
+A thin bar under the picture shows how far through the steps the diagram is. A click on a node goes to the first step that lights it.
+
 The animation runs only while it is playing and on screen. The page's HTML already holds the first step as a still picture, so the diagram shows before JavaScript loads and search engines can read the node names. Screen readers read the caption only when the viewer changes the step, not on every step of autoplay.
 
 ## Writing a spec
 
-- `nodes`: `{ id, name, col, row, icon?, iconColor? }`, placed on a grid; positions are computed from the container size.
+- `nodes`: `{ id, name, col, row, icon?, iconColor?, shape?, note? }`, placed on a grid; positions are computed from the container size.
+  - `shape`: `"pill"` (default, rounded ends), `"box"` (small corners, for a thing or a person), `"decision"` (pointed ends, for a choice) or `"database"` (a cylinder, for stored data).
+  - `note`: a short second line under the name, such as "2 min" or "LINE OA". When any node has a note, all nodes get taller so they stay one size.
 - `steps`: `{ edges: [[from, to], ...], text, nodes? }`. Each step names the lines that carry a dot, and the caption. `nodes` highlights extra boxes (useful for a summary step with no lines).
 - `steps[].carry`: `{ icon?, text?, iconColor? }`, what moves along that step's lines instead of the plain dot: an icon in a bubble, a word or two above it, or both. All lines of the step move the same thing.
 - `edgeLabels`: `[{ from, to, text }]`, a word or two on a line, such as "order" or "reply". It is drawn near the arrowhead, above a left-right line and beside an up-down one (on the side away from where the line comes in), and left out where it does not fit, such as on a short straight line between two close boxes. Only lines that some step moves along are drawn, so only those get a label.
+- `groups`: `[{ label, nodes }]`, a dashed box around some nodes with a name at its top left, such as "Automated". The box turns darker while a step lights one of its nodes. Leave a free row or some space around grouped nodes so the box does not cross other nodes.
 
 ```ts
 const spec: FlowSpec = {
@@ -73,6 +78,7 @@ const spec: FlowSpec = {
     { edges: [["bot", "order"]], text: "The bot takes the order", carry: { icon: Receipt } },
   ],
   edgeLabels: [{ from: "bot", to: "order", text: "order" }],
+  groups: [{ label: "Automated", nodes: ["bot", "order"] }],
 };
 ```
 
@@ -124,7 +130,8 @@ Variables: `--fd-ink`, `--fd-mute`, `--fd-line`, `--fd-acc`, `--fd-box`. `--fd-b
 
 ```bash
 npm install
-npm run check   # typecheck + build
+npm test        # tests (Vitest, jsdom)
+npm run check   # typecheck + tests + build
 ```
 
 Release: bump `version` in `package.json`, commit, tag `vX.Y.Z`, push the tag, then update the `#vX.Y.Z` in each site.

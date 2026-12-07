@@ -35,18 +35,32 @@
 .fd-arrow.on { fill: var(--fd-acc); }
 .fd-elabel { fill: var(--fd-mute); transition: fill .3s; }
 .fd-elabel.on { fill: var(--fd-acc); }
-.fd-node > rect { fill: var(--fd-box); stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
+.fd-node > .fd-shape { fill: var(--fd-box); stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
+.fd-node > .fd-shape-line { fill: none; stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
 .fd-node > text { fill: var(--fd-mute); font-size: 14px; font-weight: 600; font-family: inherit; transition: fill .3s; }
-.fd-node.on > rect { stroke: var(--fd-acc); }
-.fd-node.on > text { fill: var(--fd-ink); }
+.fd-node > .fd-note { font-size: 11px; font-weight: 500; }
+.fd-node.on > .fd-shape, .fd-node.on > .fd-shape-line { stroke: var(--fd-acc); }
+.fd-node.on > .fd-name { fill: var(--fd-ink); }
+.fd-node.on > .fd-note { fill: var(--fd-mute); }
+/* A click on a node goes to its first step */
+.fd-link { cursor: pointer; }
+.fd-link:hover > .fd-shape { stroke: var(--fd-mute); }
+.fd-link.on:hover > .fd-shape { stroke: var(--fd-acc); }
+/* Groups: a dashed box behind some nodes, with its name at the top left */
+.fd-group > rect { fill: none; stroke: var(--fd-line); stroke-width: 1.5; stroke-dasharray: 5 5; transition: stroke .3s; }
+.fd-group > text { fill: var(--fd-mute); font-size: 12px; font-weight: 600; font-family: inherit; }
+.fd-group.on > rect { stroke: var(--fd-mute); }
 /* Icons follow the theme: muted, then the accent colour when the node is active. A node's iconColor overrides both. */
 .fd-icon { color: var(--fd-mute); fill: currentColor; transition: color .3s; }
 .fd-icon-stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .fd-node.on .fd-icon { color: var(--fd-acc); }
 
+/* Progress through the steps; it sits where the line above the caption was */
+.fd-progress { margin-top: 28px; height: 2px; background: var(--fd-line); overflow: hidden; }
+.fd-bar { height: 100%; background: var(--fd-acc); transform-origin: left; transform: scaleX(0); }
 .fd-foot {
   display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap;
-  margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--fd-line);
+  padding-top: 20px;
 }
 .fd-cap { flex: 1 1 320px; }
 .fd-n { color: var(--fd-mute); font-size: 14px; }
@@ -67,5 +81,5 @@
 .fd .fd-dots button[aria-current="true"]::after { background: var(--fd-acc); inset: 9px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .fd-edge, .fd-node > rect, .fd-node > text, .fd-icon, .fd-elabel { transition: none; }
+  .fd-edge, .fd-node > .fd-shape, .fd-node > .fd-shape-line, .fd-node > text, .fd-icon, .fd-elabel, .fd-group > rect { transition: none; }
 }

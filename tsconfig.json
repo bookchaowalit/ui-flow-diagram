@@ -5,10 +5,10 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "target": "es2020",
-    "lib": ["dom", "es2020"],
+    "lib": ["dom", "dom.iterable", "es2020"],
     "skipLibCheck": true,
     "noEmit": true,
     "paths": { "@bookchaowalit/ui-flow-diagram": ["./src/index.ts"] }
   },
-  "include": ["src", "examples"]
+  "include": ["src", "examples", "tests"]
 }

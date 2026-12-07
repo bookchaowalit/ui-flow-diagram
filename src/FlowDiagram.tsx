@@ -10,6 +10,14 @@ export type FlowIconShape = readonly [tag: string, attrs: object, children?: rea
  * - `{ node }`: stroked shapes, such as an icon from `@lucide/icons`, passed as it is
  */
 export type FlowIcon = string | { readonly node: readonly FlowIconShape[] };
+/**
+ * How a node is drawn:
+ * - `pill` (default): rounded ends
+ * - `box`: small corners, for a thing or a person
+ * - `decision`: pointed ends, for a choice
+ * - `database`: a cylinder, for stored data
+ */
+export type FlowShape = "pill" | "box" | "decision" | "database";
 export type FlowNode = {
   id: string;
   name: string;
@@ -18,6 +26,9 @@ export type FlowNode = {
   icon?: FlowIcon;
   /** Fixed icon colour, such as a brand colour. By default the icon follows the theme. */
   iconColor?: string;
+  shape?: FlowShape;
+  /** A short second line under the name, such as "2 min" or "LINE OA" */
+  note?: string;
 };
 /** What travels along the lines in a step, in place of the plain dot: an icon in a bubble, a short word, or both. */
 export type FlowCarry = {
@@ -38,7 +49,9 @@ export type FlowStep = {
 };
 /** A short word on a line, such as "order" or "reply" */
 export type FlowEdgeLabel = { from: string; to: string; text: string };
-export type FlowSpec = { nodes: FlowNode[]; steps: FlowStep[]; edgeLabels?: FlowEdgeLabel[] };
+/** A dashed box around some nodes, with a name at its top left, such as "Automated" */
+export type FlowGroup = { label: string; nodes: string[] };
+export type FlowSpec = { nodes: FlowNode[]; steps: FlowStep[]; edgeLabels?: FlowEdgeLabel[]; groups?: FlowGroup[] };
 
 /** Text of the controls. Defaults: Thai play/pause, English screen-reader labels. */
 export type FlowLabels = {
@@ -73,6 +86,11 @@ type Props = {
 };
 
 const NODE_H = 40;
+/** Node height when any node has a note (two lines) */
+const NODE_H_NOTE = 52;
+/** Groups: space between the box and its nodes, and room above for the name */
+const GROUP_PAD = 10;
+const GROUP_LABEL = 18;
 const ICON = 18;
 /** Room the icon takes at the left of a node: padding + icon + gap */
 const ICON_ROOM = 12 + ICON + 6;
@@ -138,6 +156,27 @@ function Carry({ carry }: { carry?: FlowCarry }) {
   );
 }
 
+/** The outline of a node, centred on (x, y) */
+function Shape({ shape, x, y, w, h }: { shape?: FlowShape; x: number; y: number; w: number; h: number }) {
+  const x0 = x - w / 2, x1 = x + w / 2, y0 = y - h / 2, y1 = y + h / 2;
+  if (shape === "box") return <rect className="fd-shape" x={x0} y={y0} width={w} height={h} rx={6} />;
+  if (shape === "decision") {
+    // Shallower points on narrow nodes, so the name keeps its room
+    const k = Math.min(h / 2, w * 0.15);
+    return <path className="fd-shape" d={`M${x0},${y} L${x0 + k},${y0} L${x1 - k},${y0} L${x1},${y} L${x1 - k},${y1} L${x0 + k},${y1} Z`} />;
+  }
+  if (shape === "database") {
+    const e = 6, r = w / 2;
+    return (
+      <>
+        <path className="fd-shape" d={`M${x0},${y0 + e} A${r},${e} 0 0 1 ${x1},${y0 + e} V${y1 - e} A${r},${e} 0 0 1 ${x0},${y1 - e} Z`} />
+        <path className="fd-shape-line" d={`M${x0},${y0 + e} A${r},${e} 0 0 0 ${x1},${y0 + e}`} />
+      </>
+    );
+  }
+  return <rect className="fd-shape" x={x0} y={y0} width={w} height={h} rx={h / 2} />;
+}
+
 type Edge = {
   key: string;
   d: string;
@@ -155,6 +194,8 @@ type Layout = {
   h: number;
   pos: Record<string, { x: number; y: number }>;
   nw: number;
+  /** Node height: taller when any node has a note */
+  nh: number;
   edges: Edge[];
   icons: boolean;
 };
@@ -171,6 +212,7 @@ function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): L
   const room = cw - 20;
   const icons = spec.nodes.some((x) => x.icon) && Math.min(132 + ICON_ROOM - 12, room) >= 120;
   const nw = Math.min(icons ? 132 + ICON_ROOM - 12 : 132, room);
+  const nh = spec.nodes.some((x) => x.note) ? NODE_H_NOTE : NODE_H;
   const pos: Record<string, { x: number; y: number }> = {};
   for (const node of spec.nodes) {
     const c = narrow ? node.row : node.col, r = narrow ? node.col : node.row;
@@ -194,7 +236,7 @@ function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): L
         straight: A.y === B.y,
       });
     } else {
-      const g = Math.sign(dy) || 1, sy = A.y + (g * NODE_H) / 2, ey = B.y - (g * NODE_H) / 2, m = (sy + ey) / 2;
+      const g = Math.sign(dy) || 1, sy = A.y + (g * nh) / 2, ey = B.y - (g * nh) / 2, m = (sy + ey) / 2;
       edges.push({
         key,
         d: `M${A.x},${sy} C${A.x},${m} ${B.x},${m} ${B.x},${ey}`,
@@ -205,7 +247,7 @@ function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): L
       });
     }
   }
-  return { w, h, pos, nw, edges, icons };
+  return { w, h, pos, nw, nh, edges, icons };
 }
 
 type FigureProps = {
@@ -219,9 +261,13 @@ type FigureProps = {
   /** Moving dots, only on the measured (live) figure */
   dots?: ReactNode;
   pathRef?: (key: string) => Ref<SVGPathElement>;
+  /** Live figure only: a click on a node goes to the first step that lights it */
+  onNodeClick?: (id: string) => void;
+  /** Nodes that some step lights, so a click on them goes somewhere */
+  linked?: Set<string>;
 };
 
-function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, dots, pathRef }: FigureProps) {
+function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, dots, pathRef, onNodeClick, linked }: FigureProps) {
   // Marker ids must be unique on the page; useId's own characters are not all safe inside url(#...).
   const id = `fd${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   // Labels name lines that a step moves along; a label for any other pair is not drawn.
@@ -246,6 +292,27 @@ function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, 
             </marker>
           ))}
         </defs>
+      )}
+      {spec.groups && spec.groups.length > 0 && (
+        <g>
+          {spec.groups.map((group, i) => {
+            const ps = group.nodes.map((id) => layout.pos[id]).filter(Boolean);
+            if (!ps.length) return null;
+            const xs = ps.map((p) => p.x), ys = ps.map((p) => p.y);
+            // Keep the box inside the picture, even when its nodes sit at the edge
+            const x0 = Math.max(1, Math.min(...xs) - layout.nw / 2 - GROUP_PAD);
+            const x1 = Math.min(layout.w - 1, Math.max(...xs) + layout.nw / 2 + GROUP_PAD);
+            const y0 = Math.max(1, Math.min(...ys) - layout.nh / 2 - GROUP_PAD - GROUP_LABEL);
+            const y1 = Math.min(layout.h - 1, Math.max(...ys) + layout.nh / 2 + GROUP_PAD);
+            const on = group.nodes.some((id) => onNodes.has(id));
+            return (
+              <g key={i} className={on ? "fd-group on" : "fd-group"}>
+                <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={12} />
+                <text x={x0 + 12} y={y0 + 16}>{group.label}</text>
+              </g>
+            );
+          })}
+        </g>
       )}
       <g>
         {layout.edges.map(({ key, d }) => {
@@ -272,10 +339,15 @@ function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, 
           // Above a left-right line; beside an up-down one, on the side away from where the line comes in.
           const from = layout.pos[key.split(">")[0]] ?? end;
           const back = across ? (end.x > from.x ? -12 : 12) : from.x > end.x + 1 ? -8 : 8;
+          // Keep the word inside the picture: near the left or right edge, move it in
+          const tw = text.length * LABEL_CHAR_W;
+          let x = end.x + back;
+          if (back < 0) x = Math.max(x, tw + 2);
+          else x = Math.min(x, layout.w - tw - 2);
           return (
             <text
               key={key}
-              x={end.x + back}
+              x={x}
               y={across ? end.y - 8 : end.y - 10}
               textAnchor={back < 0 ? "end" : "start"}
               className={onEdges.has(key) ? "fd-elabel on" : "fd-elabel"}
@@ -288,16 +360,25 @@ function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, 
       <g>
         {spec.nodes.map((node) => {
           const p = layout.pos[node.id];
+          const link = onNodeClick && linked?.has(node.id);
+          // With an icon, centre the text in the space to its right
+          const tx = layout.icons && node.icon ? p.x + (ICON_ROOM - 12) / 2 : p.x;
+          let cls = onNodes.has(node.id) ? "fd-node on" : "fd-node";
+          if (link) cls += " fd-link";
           return (
-            <g key={node.id} className={onNodes.has(node.id) ? "fd-node on" : "fd-node"}>
-              <rect x={p.x - layout.nw / 2} y={p.y - NODE_H / 2} width={layout.nw} height={NODE_H} rx={NODE_H / 2} />
+            <g key={node.id} className={cls} onClick={link ? () => onNodeClick?.(node.id) : undefined}>
+              <Shape shape={node.shape} x={p.x} y={p.y} w={layout.nw} h={layout.nh} />
               {layout.icons && node.icon && (
                 <Icon icon={node.icon} x={p.x - layout.nw / 2 + 12} y={p.y - ICON / 2} size={ICON} color={node.iconColor} />
               )}
-              {/* With an icon, centre the text in the space to its right */}
-              <text x={layout.icons && node.icon ? p.x + (ICON_ROOM - 12) / 2 : p.x} y={p.y + 5} textAnchor="middle">
+              <text className="fd-name" x={tx} y={node.note ? p.y - 1 : p.y + 5} textAnchor="middle">
                 {node.name}
               </text>
+              {node.note && (
+                <text className="fd-note" x={tx} y={p.y + 15} textAnchor="middle">
+                  {node.note}
+                </text>
+              )}
             </g>
           );
         })}
@@ -331,6 +412,7 @@ export default function FlowDiagram({
   // refs used by the animation loop (no re-render per frame)
   const pathRefs = useRef<Record<string, SVGPathElement | null>>({});
   const dotRefs = useRef<(SVGGElement | null)[]>([]);
+  const barRef = useRef<HTMLDivElement>(null);
   const t = useRef(0);
 
   const n = spec.steps.length;
@@ -395,6 +477,9 @@ export default function FlowDiagram({
   useEffect(() => {
     let raf = 0, last = 0;
     const draw = () => {
+      // Progress bar: how far through all the steps, moving through the current one while it plays
+      const within = run ? Math.min(t.current / (travelMs + holdMs), 1) : 1;
+      if (barRef.current) barRef.current.style.transform = `scaleX(${n ? (step + within) / n : 0})`;
       const p = Math.min(t.current / travelMs, 1);
       const e = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
       (spec.steps[step]?.edges ?? []).forEach(([a, b], i) => {
@@ -425,6 +510,15 @@ export default function FlowDiagram({
   for (const [a, b] of current.edges) { onNodes.add(a); onNodes.add(b); }
   const onEdges = new Set(current.edges.map(([a, b]) => `${a}>${b}`));
   const common = { spec, ariaLabel, arrows, onNodes, onEdges };
+  // First step that lights each node, for clicks on nodes
+  const firstStep = useMemo(() => {
+    const m = new Map<string, number>();
+    spec.steps.forEach((s, i) => {
+      for (const id of [...s.edges.flat(), ...(s.nodes ?? [])]) if (!m.has(id)) m.set(id, i);
+    });
+    return m;
+  }, [spec]);
+  const linked = useMemo(() => new Set(firstStep.keys()), [firstStep]);
 
   return (
     <div
@@ -439,6 +533,8 @@ export default function FlowDiagram({
           <Figure
             {...common}
             layout={layout}
+            linked={linked}
+            onNodeClick={(id) => go(firstStep.get(id) ?? step)}
             pathRef={(key) => (el) => { pathRefs.current[key] = el; }}
             dots={current.edges.map((_, i) => (
               <g key={`${step}-${i}`} ref={(el) => { dotRefs.current[i] = el; }} className="fd-dot">
@@ -452,6 +548,11 @@ export default function FlowDiagram({
             {pre?.narrow && <Figure {...common} layout={pre.narrow} className="fd-pre fd-pre-narrow" />}
           </>
         )}
+      </div>
+
+      <div className="fd-progress" aria-hidden="true">
+        {/* While playing, the loop moves it through the step; stopped, it shows the whole step */}
+        <div ref={barRef} className="fd-bar" style={{ transform: `scaleX(${n ? (step + (run ? 0 : 1)) / n : 0})` }} />
       </div>
 
       <div className="fd-foot">
