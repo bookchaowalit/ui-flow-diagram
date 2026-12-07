@@ -1,0 +1,51 @@
+/* Colours: override these on .fd (or a parent) to match your site */
+.fd {
+  --fd-ink: #16171a;
+  --fd-mute: #8a8d94;
+  --fd-line: #e3e4e8;
+  --fd-acc: #2f5bea;
+  --fd-box: #ffffff;
+  color: var(--fd-ink);
+}
+@media (prefers-color-scheme: dark) {
+  .fd { --fd-ink: #ececee; --fd-mute: #8b8e96; --fd-line: #2a2c31; --fd-acc: #7b9bff; --fd-box: #17181b; }
+}
+.fd * { box-sizing: border-box; min-width: 0; }
+
+.fd-fig { position: relative; height: clamp(300px, 34vw, 360px); }
+.fd-fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+@media (max-width: 600px) { .fd-fig { height: 520px; } }
+
+.fd-edge { fill: none; stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
+.fd-edge.on { stroke: var(--fd-acc); }
+.fd-dot { fill: var(--fd-acc); opacity: 0; }
+.fd-node rect { fill: var(--fd-box); stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
+.fd-node text { fill: var(--fd-mute); font-size: 14px; font-weight: 600; font-family: inherit; transition: fill .3s; }
+.fd-node.on rect { stroke: var(--fd-acc); }
+.fd-node.on text { fill: var(--fd-ink); }
+
+.fd-foot {
+  display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--fd-line);
+}
+.fd-cap { flex: 1 1 320px; }
+.fd-n { color: var(--fd-mute); font-size: 14px; }
+.fd-cap p { margin: 2px 0 0; font-size: 17px; }
+
+.fd-ctl { display: flex; gap: 6px; }
+.fd button {
+  font-family: inherit; font-size: 15px; font-weight: 600; color: var(--fd-ink); background: transparent;
+  border: 1px solid var(--fd-line); border-radius: 999px; min-height: 44px; min-width: 44px; padding: 0 16px; cursor: pointer;
+}
+.fd button:hover { border-color: var(--fd-mute); }
+.fd button:focus-visible { outline: 2px solid var(--fd-acc); outline-offset: 2px; }
+.fd .fd-play { min-width: 84px; }
+
+.fd-dots { display: flex; gap: 8px; margin-top: 18px; }
+.fd .fd-dots button { min-width: 0; min-height: 0; width: 28px; height: 28px; padding: 0; border: 0; position: relative; }
+.fd .fd-dots button::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: var(--fd-line); }
+.fd .fd-dots button[aria-current="true"]::after { background: var(--fd-acc); inset: 9px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-edge, .fd-node rect, .fd-node text { transition: none; }
+}
