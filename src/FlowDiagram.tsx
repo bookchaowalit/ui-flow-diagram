@@ -1,6 +1,6 @@
 "use client";
 
-import { createElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 /** One SVG child as [tag, attributes, children?] on a 24×24 grid (Lucide's icon node format). */
 export type FlowIconShape = readonly [tag: string, attrs: object, children?: readonly FlowIconShape[]];
@@ -19,6 +19,53 @@ export type FlowNode = {
   /** Fixed icon colour, such as a brand colour. By default the icon follows the theme. */
   iconColor?: string;
 };
+export type FlowStep = {
+  /** Edges that carry a moving dot in this step: [fromId, toId] */
+  edges: [string, string][];
+  /** Extra nodes to highlight (e.g. a summary step with no edges) */
+  nodes?: string[];
+  text: string;
+};
+export type FlowSpec = { nodes: FlowNode[]; steps: FlowStep[] };
+
+/** Text of the controls. Defaults: Thai play/pause, English screen-reader labels. */
+export type FlowLabels = {
+  play?: string;
+  pause?: string;
+  /** Screen-reader label of the ← button */
+  prev?: string;
+  /** Screen-reader label of the → button */
+  next?: string;
+  /** Screen-reader label of each step dot; gets the step number from 1 */
+  step?: (n: number) => string;
+};
+
+type Props = {
+  spec: FlowSpec;
+  /** Play when the diagram comes into view. Ignored when the user prefers reduced motion. */
+  autoPlay?: boolean;
+  /** ms for the dot to travel one edge */
+  travelMs?: number;
+  /** ms to pause at the end of each step */
+  holdMs?: number;
+  /**
+   * Below this width the diagram flips to a vertical layout.
+   * The first frame (drawn before the page's JavaScript runs) flips at 600px whatever this is.
+   */
+  narrowAt?: number;
+  ariaLabel?: string;
+  labels?: FlowLabels;
+  className?: string;
+};
+
+const NODE_H = 40;
+const ICON = 18;
+/** Room the icon takes at the left of a node: padding + icon + gap */
+const ICON_ROOM = 12 + ICON + 6;
+/** Sizes of the first frame, before the box is measured: wide and narrow (vertical) */
+const PRE_WIDE_W = 960;
+const PRE_ROW_H = 100;
+const PRE_NARROW = { w: 360, h: 520 };
 
 const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
@@ -48,33 +95,95 @@ function Icon({ icon, x, y, size, color }: { icon: FlowIcon; x: number; y: numbe
     </svg>
   );
 }
-export type FlowStep = {
-  /** Edges that carry a moving dot in this step: [fromId, toId] */
-  edges: [string, string][];
-  /** Extra nodes to highlight (e.g. a summary step with no edges) */
-  nodes?: string[];
-  text: string;
-};
-export type FlowSpec = { nodes: FlowNode[]; steps: FlowStep[] };
 
-type Props = {
+type Layout = {
+  w: number;
+  h: number;
+  pos: Record<string, { x: number; y: number }>;
+  nw: number;
+  edges: { key: string; d: string }[];
+  icons: boolean;
+};
+
+/** Grid cells -> pixels for a box of w×h, transposed when narrow. */
+function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): Layout | null {
+  if (!w || !h || !spec.nodes.length) return null;
+  const nc = Math.max(...spec.nodes.map((x) => x.col)) + 1;
+  const nr = Math.max(...spec.nodes.map((x) => x.row)) + 1;
+  const C = narrow ? nr : nc, R = narrow ? nc : nr;
+  const cw = w / C, rh = h / R;
+  // Nodes get wider when any of them has an icon, so the text keeps the same room.
+  // When cells are too narrow for icon and text, drop the icons and keep the text.
+  const room = cw - 20;
+  const icons = spec.nodes.some((x) => x.icon) && Math.min(132 + ICON_ROOM - 12, room) >= 120;
+  const nw = Math.min(icons ? 132 + ICON_ROOM - 12 : 132, room);
+  const pos: Record<string, { x: number; y: number }> = {};
+  for (const node of spec.nodes) {
+    const c = narrow ? node.row : node.col, r = narrow ? node.col : node.row;
+    pos[node.id] = { x: cw * (c + 0.5), y: rh * (r + 0.5) };
+  }
+  const edges: { key: string; d: string }[] = [];
+  const seen = new Set<string>();
+  for (const s of spec.steps)
+    for (const [a, b] of s.edges) {
+      const key = `${a}>${b}`;
+      if (seen.has(key) || !pos[a] || !pos[b]) continue;
+      seen.add(key);
+      const A = pos[a], B = pos[b], dx = B.x - A.x, dy = B.y - A.y;
+      let d: string;
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        const g = Math.sign(dx) || 1, sx = A.x + (g * nw) / 2, ex = B.x - (g * nw) / 2, m = (sx + ex) / 2;
+        d = `M${sx},${A.y} C${m},${A.y} ${m},${B.y} ${ex},${B.y}`;
+      } else {
+        const g = Math.sign(dy) || 1, sy = A.y + (g * NODE_H) / 2, ey = B.y - (g * NODE_H) / 2, m = (sy + ey) / 2;
+        d = `M${A.x},${sy} C${A.x},${m} ${B.x},${m} ${B.x},${ey}`;
+      }
+      edges.push({ key, d });
+    }
+  return { w, h, pos, nw, edges, icons };
+}
+
+type FigureProps = {
   spec: FlowSpec;
-  /** Start playing on load. Ignored when the user prefers reduced motion. */
-  autoPlay?: boolean;
-  /** ms for the dot to travel one edge */
-  travelMs?: number;
-  /** ms to pause at the end of each step */
-  holdMs?: number;
-  /** Below this width the diagram flips to a vertical layout */
-  narrowAt?: number;
-  ariaLabel?: string;
+  layout: Layout;
+  ariaLabel: string;
+  onNodes: Set<string>;
+  onEdges: Set<string>;
   className?: string;
+  /** Moving dots, only on the measured (live) figure */
+  dots?: ReactNode;
+  pathRef?: (key: string) => Ref<SVGPathElement>;
 };
 
-const NODE_H = 40;
-const ICON = 18;
-/** Room the icon takes at the left of a node: padding + icon + gap */
-const ICON_ROOM = 12 + ICON + 6;
+function Figure({ spec, layout, ariaLabel, onNodes, onEdges, className, dots, pathRef }: FigureProps) {
+  return (
+    <svg viewBox={`0 0 ${layout.w} ${layout.h}`} role="img" aria-label={ariaLabel} className={className}>
+      <g>
+        {layout.edges.map(({ key, d }) => (
+          <path key={key} ref={pathRef?.(key)} d={d} className={onEdges.has(key) ? "fd-edge on" : "fd-edge"} />
+        ))}
+      </g>
+      {dots && <g>{dots}</g>}
+      <g>
+        {spec.nodes.map((node) => {
+          const p = layout.pos[node.id];
+          return (
+            <g key={node.id} className={onNodes.has(node.id) ? "fd-node on" : "fd-node"}>
+              <rect x={p.x - layout.nw / 2} y={p.y - NODE_H / 2} width={layout.nw} height={NODE_H} rx={NODE_H / 2} />
+              {layout.icons && node.icon && (
+                <Icon icon={node.icon} x={p.x - layout.nw / 2 + 12} y={p.y - ICON / 2} size={ICON} color={node.iconColor} />
+              )}
+              {/* With an icon, centre the text in the space to its right */}
+              <text x={layout.icons && node.icon ? p.x + (ICON_ROOM - 12) / 2 : p.x} y={p.y + 5} textAnchor="middle">
+                {node.name}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    </svg>
+  );
+}
 
 export default function FlowDiagram({
   spec,
@@ -83,23 +192,32 @@ export default function FlowDiagram({
   holdMs = 1200,
   narrowAt = 600,
   ariaLabel = "Animated flow diagram",
+  labels,
   className,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [visible, setVisible] = useState(false);
   const reduce = useRef(false);
+  const playingRef = useRef(false);
+  playingRef.current = playing;
 
   // refs used by the animation loop (no re-render per frame)
   const pathRefs = useRef<Record<string, SVGPathElement | null>>({});
   const dotRefs = useRef<(SVGCircleElement | null)[]>([]);
   const t = useRef(0);
-  const stepRef = useRef(0);
-  const playingRef = useRef(false);
 
   const n = spec.steps.length;
   const current = spec.steps[step] ?? { edges: [], text: "" };
+  const L = {
+    play: labels?.play ?? "เล่น",
+    pause: labels?.pause ?? "หยุด",
+    prev: labels?.prev ?? "Previous step",
+    next: labels?.next ?? "Next step",
+    step: labels?.step ?? ((i: number) => `Step ${i}`),
+  };
 
   // reduced-motion + autoplay
   useEffect(() => {
@@ -107,13 +225,22 @@ export default function FlowDiagram({
     setPlaying(autoPlay && !reduce.current);
   }, [autoPlay]);
 
-  // track container size
+  // track container size and whether it is on screen
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
-    return () => ro.disconnect();
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return () => ro.disconnect();
+    }
+    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting));
+    io.observe(el);
+    return () => {
+      ro.disconnect();
+      io.disconnect();
+    };
   }, []);
 
   // reset step if the spec changes
@@ -121,69 +248,32 @@ export default function FlowDiagram({
 
   const go = (i: number) => setStep(((i % n) + n) % n);
 
+  // a new step starts its dots from the beginning; when stopped with reduced motion, show them part way
   useEffect(() => {
-    stepRef.current = step;
     t.current = reduce.current && !playingRef.current ? travelMs * 0.6 : 0;
   }, [step, travelMs]);
-  useEffect(() => { playingRef.current = playing; }, [playing]);
 
-  // layout: grid cells -> pixels, transposed on narrow screens
-  const layout = useMemo(() => {
-    const { w, h } = size;
-    if (!w || !h || !spec.nodes.length) return null;
-    const narrow = w < narrowAt;
-    const nc = Math.max(...spec.nodes.map((x) => x.col)) + 1;
-    const nr = Math.max(...spec.nodes.map((x) => x.row)) + 1;
-    const C = narrow ? nr : nc, R = narrow ? nc : nr;
-    const cw = w / C, rh = h / R;
-    // Nodes get wider when any of them has an icon, so the text keeps the same room.
-    // When cells are too narrow for icon and text, drop the icons and keep the text.
-    const room = cw - 20;
-    const icons = spec.nodes.some((x) => x.icon) && Math.min(132 + ICON_ROOM - 12, room) >= 120;
-    const nw = Math.min(icons ? 132 + ICON_ROOM - 12 : 132, room);
-    const pos: Record<string, { x: number; y: number }> = {};
-    for (const node of spec.nodes) {
-      const c = narrow ? node.row : node.col, r = narrow ? node.col : node.row;
-      pos[node.id] = { x: cw * (c + 0.5), y: rh * (r + 0.5) };
-    }
-    const edges: { key: string; d: string }[] = [];
-    const seen = new Set<string>();
-    for (const s of spec.steps)
-      for (const [a, b] of s.edges) {
-        const key = `${a}>${b}`;
-        if (seen.has(key) || !pos[a] || !pos[b]) continue;
-        seen.add(key);
-        const A = pos[a], B = pos[b], dx = B.x - A.x, dy = B.y - A.y;
-        let d: string;
-        if (Math.abs(dx) >= Math.abs(dy)) {
-          const g = Math.sign(dx) || 1, sx = A.x + (g * nw) / 2, ex = B.x - (g * nw) / 2, m = (sx + ex) / 2;
-          d = `M${sx},${A.y} C${m},${A.y} ${m},${B.y} ${ex},${B.y}`;
-        } else {
-          const g = Math.sign(dy) || 1, sy = A.y + (g * NODE_H) / 2, ey = B.y - (g * NODE_H) / 2, m = (sy + ey) / 2;
-          d = `M${A.x},${sy} C${A.x},${m} ${B.x},${m} ${B.x},${ey}`;
-        }
-        edges.push({ key, d });
-      }
-    return { pos, nw, edges, icons };
-  }, [size, spec, narrowAt]);
+  const layout = useMemo(() => computeLayout(spec, size.w, size.h, size.w < narrowAt), [size, spec, narrowAt]);
+  // The first frame, drawn on the server and before the box is measured: still, at step 1.
+  const pre = useMemo(
+    () =>
+      layout
+        ? null
+        : {
+            wide: computeLayout(spec, PRE_WIDE_W, (Math.max(0, ...spec.nodes.map((x) => x.row)) + 1) * PRE_ROW_H, false),
+            narrow: computeLayout(spec, PRE_NARROW.w, PRE_NARROW.h, true),
+          },
+    [layout, spec],
+  );
 
-  // animation loop
+  // Animation loop. It runs only while playing and on screen; otherwise it draws one frame and stops.
+  const run = playing && visible;
   useEffect(() => {
     let raf = 0, last = 0;
-    const tick = (now: number) => {
-      const dt = last ? Math.min(now - last, 64) : 0;
-      last = now;
-      if (playingRef.current) {
-        t.current += dt;
-        if (t.current > travelMs + holdMs) {
-          setStep((s) => (s + 1) % n);
-          t.current = 0;
-        }
-      }
+    const draw = () => {
       const p = Math.min(t.current / travelMs, 1);
       const e = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;
-      const edges = spec.steps[stepRef.current]?.edges ?? [];
-      edges.forEach(([a, b], i) => {
+      (spec.steps[step]?.edges ?? []).forEach(([a, b], i) => {
         const dot = dotRefs.current[i], path = pathRefs.current[`${a}>${b}`];
         if (!dot || !path) return;
         if (t.current <= 0 || p >= 1) { dot.style.opacity = "0"; return; }
@@ -192,15 +282,26 @@ export default function FlowDiagram({
         dot.setAttribute("cy", String(pt.y));
         dot.style.opacity = "1";
       });
+    };
+    const tick = (now: number) => {
+      const dt = last ? Math.min(now - last, 64) : 0;
+      last = now;
+      t.current += dt;
+      if (t.current > travelMs + holdMs) {
+        t.current = 0;
+        setStep((s) => (s + 1) % n);
+      }
+      draw();
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
+    raf = requestAnimationFrame(run ? tick : draw);
     return () => cancelAnimationFrame(raf);
-  }, [spec, n, travelMs, holdMs]);
+  }, [run, step, layout, spec, n, travelMs, holdMs]);
 
   const onNodes = new Set(current.nodes ?? []);
   for (const [a, b] of current.edges) { onNodes.add(a); onNodes.add(b); }
   const onEdges = new Set(current.edges.map(([a, b]) => `${a}>${b}`));
+  const common = { spec, ariaLabel, onNodes, onEdges };
 
   return (
     <div
@@ -211,60 +312,41 @@ export default function FlowDiagram({
       }}
     >
       <div className="fd-fig" ref={boxRef}>
-        {layout && (
-          <svg viewBox={`0 0 ${size.w} ${size.h}`} role="img" aria-label={ariaLabel}>
-            <g>
-              {layout.edges.map(({ key, d }) => (
-                <path
-                  key={key}
-                  ref={(el) => { pathRefs.current[key] = el; }}
-                  d={d}
-                  className={onEdges.has(key) ? "fd-edge on" : "fd-edge"}
-                />
-              ))}
-            </g>
-            <g>
-              {current.edges.map((_, i) => (
-                <circle key={`${step}-${i}`} ref={(el) => { dotRefs.current[i] = el; }} r={5} className="fd-dot" />
-              ))}
-            </g>
-            <g>
-              {spec.nodes.map((node) => {
-                const p = layout.pos[node.id];
-                const on = onNodes.has(node.id);
-                return (
-                  <g key={node.id} className={on ? "fd-node on" : "fd-node"}>
-                    <rect x={p.x - layout.nw / 2} y={p.y - NODE_H / 2} width={layout.nw} height={NODE_H} rx={NODE_H / 2} />
-                    {layout.icons && node.icon && (
-                      <Icon icon={node.icon} x={p.x - layout.nw / 2 + 12} y={p.y - ICON / 2} size={ICON} color={node.iconColor} />
-                    )}
-                    {/* With an icon, centre the text in the space to its right */}
-                    <text x={layout.icons && node.icon ? p.x + (ICON_ROOM - 12) / 2 : p.x} y={p.y + 5} textAnchor="middle">{node.name}</text>
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
+        {layout ? (
+          <Figure
+            {...common}
+            layout={layout}
+            pathRef={(key) => (el) => { pathRefs.current[key] = el; }}
+            dots={current.edges.map((_, i) => (
+              <circle key={`${step}-${i}`} ref={(el) => { dotRefs.current[i] = el; }} r={5} className="fd-dot" />
+            ))}
+          />
+        ) : (
+          <>
+            {pre?.wide && <Figure {...common} layout={pre.wide} className="fd-pre fd-pre-wide" />}
+            {pre?.narrow && <Figure {...common} layout={pre.narrow} className="fd-pre fd-pre-narrow" />}
+          </>
         )}
       </div>
 
       <div className="fd-foot">
-        <div className="fd-cap" aria-live="polite">
+        {/* Read out only steps the user picks: while playing, a change every few seconds would talk over everything. */}
+        <div className="fd-cap" aria-live={playing ? "off" : "polite"}>
           <div className="fd-n">{step + 1} / {n}</div>
           <p>{current.text}</p>
         </div>
         <div className="fd-ctl">
-          <button type="button" onClick={() => go(step - 1)} aria-label="Previous step">←</button>
+          <button type="button" onClick={() => go(step - 1)} aria-label={L.prev}>←</button>
           <button type="button" className="fd-play" onClick={() => setPlaying((v) => !v)}>
-            {playing ? "หยุด" : "เล่น"}
+            {playing ? L.pause : L.play}
           </button>
-          <button type="button" onClick={() => go(step + 1)} aria-label="Next step">→</button>
+          <button type="button" onClick={() => go(step + 1)} aria-label={L.next}>→</button>
         </div>
       </div>
 
       <div className="fd-dots">
         {spec.steps.map((_, i) => (
-          <button key={i} type="button" aria-label={`Step ${i + 1}`} aria-current={i === step} onClick={() => go(i)} />
+          <button key={i} type="button" aria-label={L.step(i + 1)} aria-current={i === step} onClick={() => go(i)} />
         ))}
       </div>
     </div>

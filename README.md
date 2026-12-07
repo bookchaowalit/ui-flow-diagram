@@ -7,7 +7,7 @@ A minimal animated flow diagram for React 18+. Boxes, lines, and a dot that trav
 Install it from GitHub by tag:
 
 ```bash
-npm i github:bookchaowalit/ui-flow-diagram#v0.2.1
+npm i github:bookchaowalit/ui-flow-diagram#v0.3.0
 ```
 
 npm runs `prepare`, which builds `dist/` during install. The repository is public, so this works on Vercel and in CI with no token.
@@ -47,12 +47,15 @@ Fuller examples are in [examples/requestFlow.ts](examples/requestFlow.ts) and, w
 | prop | default | meaning |
 |---|---|---|
 | `spec` | required | `{ nodes, steps }` |
-| `autoPlay` | `true` | play on load (off when the viewer prefers reduced motion) |
+| `autoPlay` | `true` | play when the diagram comes into view (off when the viewer prefers reduced motion) |
 | `travelMs` | `2000` | time for the dot to cross one line |
 | `holdMs` | `1200` | pause before the next step |
-| `narrowAt` | `600` | below this width the diagram turns vertical |
+| `narrowAt` | `600` | below this width the diagram turns vertical (the first frame, drawn before JavaScript runs, always turns at 600) |
 | `ariaLabel` | `"Animated flow diagram"` | label for screen readers |
+| `labels` | Thai play/pause, English screen-reader labels | text of the controls: `{ play, pause, prev, next, step: (n) => string }` |
 | `className` | | extra class on the root |
+
+The animation runs only while it is playing and on screen. The page's HTML already holds the first step as a still picture, so the diagram shows before JavaScript loads and search engines can read the node names. Screen readers read the caption only when the viewer changes the step, not on every step of autoplay.
 
 ## Writing a spec
 

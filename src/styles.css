@@ -15,6 +15,9 @@
 .fd-fig { position: relative; height: clamp(300px, 34vw, 360px); }
 .fd-fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 @media (max-width: 600px) { .fd-fig { height: 520px; } }
+/* First frame, before the box is measured: wide above 600px, vertical below */
+.fd-pre-narrow { display: none; }
+@media (max-width: 600px) { .fd-pre-wide { display: none; } .fd-pre-narrow { display: block; } }
 
 .fd-edge { fill: none; stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
 .fd-edge.on { stroke: var(--fd-acc); }
