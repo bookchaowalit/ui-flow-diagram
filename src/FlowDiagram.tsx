@@ -1,18 +1,15 @@
 "use client";
 
-import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
-/** One SVG child as [tag, attributes] on a 24×24 grid (Lucide's icon node format). */
-export type FlowIconShape = [
-  tag: "circle" | "ellipse" | "g" | "line" | "path" | "polygon" | "polyline" | "rect",
-  attrs: Record<string, string | number>,
-];
+/** One SVG child as [tag, attributes, children?] on a 24×24 grid (Lucide's icon node format). */
+export type FlowIconShape = readonly [tag: string, attrs: object, children?: readonly FlowIconShape[]];
 /**
  * An icon drawn at the left of a node, on a 24×24 grid.
  * - a string: one filled path, such as `path` from Simple Icons (brand logos)
- * - `{ node }`: stroked shapes, such as an icon from `@lucide/icons`
+ * - `{ node }`: stroked shapes, such as an icon from `@lucide/icons`, passed as it is
  */
-export type FlowIcon = string | { node: FlowIconShape[] };
+export type FlowIcon = string | { readonly node: readonly FlowIconShape[] };
 export type FlowNode = {
   id: string;
   name: string;
@@ -24,6 +21,15 @@ export type FlowNode = {
 };
 
 const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+
+/** Draws [tag, attrs, children?] shapes as React elements. Only string and number attributes are kept. */
+const shapes = (list: readonly FlowIconShape[]): ReactNode[] =>
+  list.map(([tag, attrs, children], i) => {
+    const props: Record<string, string | number> = {};
+    for (const [k, v] of Object.entries(attrs))
+      if (k !== "key" && (typeof v === "string" || typeof v === "number")) props[camel(k)] = v;
+    return createElement(tag, { key: i, ...props }, ...(children ? shapes(children) : []));
+  });
 
 function Icon({ icon, x, y, size, color }: { icon: FlowIcon; x: number; y: number; size: number; color?: string }) {
   const stroke = typeof icon !== "string";
@@ -38,13 +44,7 @@ function Icon({ icon, x, y, size, color }: { icon: FlowIcon; x: number; y: numbe
       style={color ? { color } : undefined}
       aria-hidden="true"
     >
-      {stroke
-        ? icon.node.map(([tag, attrs], i) => {
-            const props: Record<string, string | number> = {};
-            for (const [k, v] of Object.entries(attrs)) if (k !== "key") props[camel(k)] = v;
-            return createElement(tag, { key: i, ...props });
-          })
-        : <path d={icon} />}
+      {stroke ? shapes(icon.node) : <path d={icon} />}
     </svg>
   );
 }

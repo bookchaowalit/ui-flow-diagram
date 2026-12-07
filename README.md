@@ -7,7 +7,7 @@ A minimal animated flow diagram for React 18+. Boxes, lines, and a dot that trav
 Install it from GitHub by tag:
 
 ```bash
-npm i github:bookchaowalit/ui-flow-diagram#v0.2.0
+npm i github:bookchaowalit/ui-flow-diagram#v0.2.1
 ```
 
 npm runs `prepare`, which builds `dist/` during install. The repository is public, so this works on Vercel and in CI with no token.
@@ -40,7 +40,7 @@ export default function Page() {
 
 The built file starts with `"use client"`, so it can be used from Next.js App Router server components.
 
-A fuller example is in [examples/requestFlow.ts](examples/requestFlow.ts).
+Fuller examples are in [examples/requestFlow.ts](examples/requestFlow.ts) and, with icons, [examples/iconFlow.ts](examples/iconFlow.ts).
 
 ## Props
 

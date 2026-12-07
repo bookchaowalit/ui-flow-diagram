@@ -1,0 +1,19 @@
+import { Bot, ShoppingCart, Users, Zap } from "@lucide/icons";
+import { siLine } from "simple-icons";
+import type { FlowSpec } from "@bookchaowalit/ui-flow-diagram";
+
+// A chat flow with icons: Lucide icons passed as they are, and a brand logo from Simple Icons.
+export const chatFlow: FlowSpec = {
+  nodes: [
+    { id: "customer", name: "Customer", col: 0, row: 1, icon: Users },
+    { id: "line", name: "LINE OA", col: 1, row: 1, icon: siLine.path, iconColor: `#${siLine.hex}` },
+    { id: "bot", name: "Chatbot", col: 2, row: 1, icon: Bot },
+    { id: "answer", name: "Instant answer", col: 3, row: 0, icon: Zap },
+    { id: "order", name: "Order", col: 3, row: 2, icon: ShoppingCart },
+  ],
+  steps: [
+    { edges: [["customer", "line"]], text: "A customer sends a message on LINE OA" },
+    { edges: [["line", "bot"]], text: "The chatbot receives it" },
+    { edges: [["bot", "answer"], ["bot", "order"]], text: "It answers right away, or takes the order" },
+  ],
+};
