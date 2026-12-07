@@ -7,7 +7,7 @@ A minimal animated flow diagram for React 18+. Boxes, lines, and a dot that trav
 Install it from GitHub by tag:
 
 ```bash
-npm i github:bookchaowalit/ui-flow-diagram#v0.1.0
+npm i github:bookchaowalit/ui-flow-diagram#v0.2.0
 ```
 
 npm runs `prepare`, which builds `dist/` during install. The repository is public, so this works on Vercel and in CI with no token.
@@ -56,8 +56,40 @@ A fuller example is in [examples/requestFlow.ts](examples/requestFlow.ts).
 
 ## Writing a spec
 
-- `nodes`: `{ id, name, col, row }`, placed on a grid; positions are computed from the container size.
+- `nodes`: `{ id, name, col, row, icon?, iconColor? }`, placed on a grid; positions are computed from the container size.
 - `steps`: `{ edges: [[from, to], ...], text, nodes? }`. Each step names the lines that carry a dot, and the caption. `nodes` highlights extra boxes (useful for a summary step with no lines).
+
+## Icons
+
+A node can show an icon at its left, which makes a flow easier to scan. The component has no icon library of its own: pass icon data from any of these.
+
+**Generic icons, from [Lucide](https://lucide.dev)** (ISC license, free for commercial use). Pass the icon object from `@lucide/icons` as it is:
+
+```tsx
+import { Database, Server } from "@lucide/icons";
+
+{ id: "api", name: "API", col: 1, row: 0, icon: Server },
+{ id: "db", name: "Database", col: 2, row: 0, icon: Database },
+```
+
+**Brand logos, from [Simple Icons](https://simpleicons.org)**. Pass the icon's `path`, and its brand colour if you want it:
+
+```tsx
+import { siLine } from "simple-icons";
+
+{ id: "line", name: "LINE OA", col: 1, row: 0, icon: siLine.path, iconColor: `#${siLine.hex}` },
+```
+
+Brand logos are trademarks of their owners, even though the Simple Icons project is CC0. Check the brand's guidelines (`siLine.guidelines`, when present), use a logo only to name the product a step uses, and do not suggest a partnership or endorsement.
+
+Any other icon works too: a string is one filled path on a 24×24 grid, and `{ node: [[tag, attrs], ...] }` is stroked shapes on a 24×24 grid.
+
+| field | meaning |
+|---|---|
+| `icon` | a path string (filled), or `{ node }` (stroked) |
+| `iconColor` | fixed colour, such as a brand colour. Without it the icon is muted and turns the accent colour when its node is active |
+
+When any node has an icon, all nodes get 24px wider so the text keeps its room. If the cells are too narrow for that (under 120px a node, such as several columns on a phone), the icons are left out and only the text shows.
 
 ## Colours
 

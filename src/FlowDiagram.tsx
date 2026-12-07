@@ -1,8 +1,53 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createElement, useEffect, useMemo, useRef, useState } from "react";
 
-export type FlowNode = { id: string; name: string; col: number; row: number };
+/** One SVG child as [tag, attributes] on a 24×24 grid (Lucide's icon node format). */
+export type FlowIconShape = [
+  tag: "circle" | "ellipse" | "g" | "line" | "path" | "polygon" | "polyline" | "rect",
+  attrs: Record<string, string | number>,
+];
+/**
+ * An icon drawn at the left of a node, on a 24×24 grid.
+ * - a string: one filled path, such as `path` from Simple Icons (brand logos)
+ * - `{ node }`: stroked shapes, such as an icon from `@lucide/icons`
+ */
+export type FlowIcon = string | { node: FlowIconShape[] };
+export type FlowNode = {
+  id: string;
+  name: string;
+  col: number;
+  row: number;
+  icon?: FlowIcon;
+  /** Fixed icon colour, such as a brand colour. By default the icon follows the theme. */
+  iconColor?: string;
+};
+
+const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+
+function Icon({ icon, x, y, size, color }: { icon: FlowIcon; x: number; y: number; size: number; color?: string }) {
+  const stroke = typeof icon !== "string";
+  return (
+    <svg
+      x={x}
+      y={y}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={stroke ? "fd-icon fd-icon-stroke" : "fd-icon"}
+      style={color ? { color } : undefined}
+      aria-hidden="true"
+    >
+      {stroke
+        ? icon.node.map(([tag, attrs], i) => {
+            const props: Record<string, string | number> = {};
+            for (const [k, v] of Object.entries(attrs)) if (k !== "key") props[camel(k)] = v;
+            return createElement(tag, { key: i, ...props });
+          })
+        : <path d={icon} />}
+    </svg>
+  );
+}
 export type FlowStep = {
   /** Edges that carry a moving dot in this step: [fromId, toId] */
   edges: [string, string][];
@@ -27,6 +72,9 @@ type Props = {
 };
 
 const NODE_H = 40;
+const ICON = 18;
+/** Room the icon takes at the left of a node: padding + icon + gap */
+const ICON_ROOM = 12 + ICON + 6;
 
 export default function FlowDiagram({
   spec,
@@ -88,7 +136,11 @@ export default function FlowDiagram({
     const nr = Math.max(...spec.nodes.map((x) => x.row)) + 1;
     const C = narrow ? nr : nc, R = narrow ? nc : nr;
     const cw = w / C, rh = h / R;
-    const nw = Math.min(132, cw - 20);
+    // Nodes get wider when any of them has an icon, so the text keeps the same room.
+    // When cells are too narrow for icon and text, drop the icons and keep the text.
+    const room = cw - 20;
+    const icons = spec.nodes.some((x) => x.icon) && Math.min(132 + ICON_ROOM - 12, room) >= 120;
+    const nw = Math.min(icons ? 132 + ICON_ROOM - 12 : 132, room);
     const pos: Record<string, { x: number; y: number }> = {};
     for (const node of spec.nodes) {
       const c = narrow ? node.row : node.col, r = narrow ? node.col : node.row;
@@ -112,7 +164,7 @@ export default function FlowDiagram({
         }
         edges.push({ key, d });
       }
-    return { pos, nw, edges };
+    return { pos, nw, edges, icons };
   }, [size, spec, narrowAt]);
 
   // animation loop
@@ -183,7 +235,11 @@ export default function FlowDiagram({
                 return (
                   <g key={node.id} className={on ? "fd-node on" : "fd-node"}>
                     <rect x={p.x - layout.nw / 2} y={p.y - NODE_H / 2} width={layout.nw} height={NODE_H} rx={NODE_H / 2} />
-                    <text x={p.x} y={p.y + 5} textAnchor="middle">{node.name}</text>
+                    {layout.icons && node.icon && (
+                      <Icon icon={node.icon} x={p.x - layout.nw / 2 + 12} y={p.y - ICON / 2} size={ICON} color={node.iconColor} />
+                    )}
+                    {/* With an icon, centre the text in the space to its right */}
+                    <text x={layout.icons && node.icon ? p.x + (ICON_ROOM - 12) / 2 : p.x} y={p.y + 5} textAnchor="middle">{node.name}</text>
                   </g>
                 );
               })}

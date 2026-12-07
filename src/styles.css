@@ -19,10 +19,14 @@
 .fd-edge { fill: none; stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
 .fd-edge.on { stroke: var(--fd-acc); }
 .fd-dot { fill: var(--fd-acc); opacity: 0; }
-.fd-node rect { fill: var(--fd-box); stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
-.fd-node text { fill: var(--fd-mute); font-size: 14px; font-weight: 600; font-family: inherit; transition: fill .3s; }
-.fd-node.on rect { stroke: var(--fd-acc); }
-.fd-node.on text { fill: var(--fd-ink); }
+.fd-node > rect { fill: var(--fd-box); stroke: var(--fd-line); stroke-width: 1.5; transition: stroke .3s; }
+.fd-node > text { fill: var(--fd-mute); font-size: 14px; font-weight: 600; font-family: inherit; transition: fill .3s; }
+.fd-node.on > rect { stroke: var(--fd-acc); }
+.fd-node.on > text { fill: var(--fd-ink); }
+/* Icons follow the theme: muted, then the accent colour when the node is active. A node's iconColor overrides both. */
+.fd-icon { color: var(--fd-mute); fill: currentColor; transition: color .3s; }
+.fd-icon-stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fd-node.on .fd-icon { color: var(--fd-acc); }
 
 .fd-foot {
   display: flex; gap: 20px; align-items: center; justify-content: space-between; flex-wrap: wrap;
@@ -47,5 +51,5 @@
 .fd .fd-dots button[aria-current="true"]::after { background: var(--fd-acc); inset: 9px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .fd-edge, .fd-node rect, .fd-node text { transition: none; }
+  .fd-edge, .fd-node > rect, .fd-node > text, .fd-icon { transition: none; }
 }
