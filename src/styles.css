@@ -5,10 +5,13 @@
   --fd-line: #e3e4e8;
   --fd-acc: #2f5bea;
   --fd-box: #ffffff;
+  --fd-ok: #1f9d55;
+  --fd-warn: #c27c00;
+  --fd-down: #d64545;
   color: var(--fd-ink);
 }
 @media (prefers-color-scheme: dark) {
-  .fd { --fd-ink: #ececee; --fd-mute: #8b8e96; --fd-line: #2a2c31; --fd-acc: #7b9bff; --fd-box: #17181b; }
+  .fd { --fd-ink: #ececee; --fd-mute: #8b8e96; --fd-line: #2a2c31; --fd-acc: #7b9bff; --fd-box: #17181b; --fd-ok: #3ecf8e; --fd-warn: #f0b429; --fd-down: #ff6b6b; }
 }
 .fd * { box-sizing: border-box; min-width: 0; }
 
@@ -50,10 +53,46 @@
 .fd-group > rect { fill: none; stroke: var(--fd-line); stroke-width: 1.5; stroke-dasharray: 5 5; transition: stroke .3s; }
 .fd-group > text { fill: var(--fd-mute); font-size: 12px; font-weight: 600; font-family: inherit; }
 .fd-group.on > rect { stroke: var(--fd-mute); }
+/* Live status: a badge on the top border; warn and down also colour the border and the node's lines */
+.fd-badge { fill: var(--fd-mute); stroke: var(--fd-box); stroke-width: 2; }
+.fd-st-ok > .fd-badge { fill: var(--fd-ok); }
+.fd-st-warn > .fd-badge { fill: var(--fd-warn); }
+.fd-st-down > .fd-badge { fill: var(--fd-down); }
+.fd-node.fd-st-warn > .fd-shape, .fd-node.fd-st-warn > .fd-shape-line { stroke: var(--fd-warn); }
+.fd-node.fd-st-down > .fd-shape, .fd-node.fd-st-down > .fd-shape-line { stroke: var(--fd-down); }
+.fd-edge.warn { stroke: var(--fd-warn); }
+.fd-edge.down { stroke: var(--fd-down); stroke-dasharray: 5 4; }
+.fd-arrow.warn { fill: var(--fd-warn); }
+.fd-arrow.down { fill: var(--fd-down); }
 /* Icons follow the theme: muted, then the accent colour when the node is active. A node's iconColor overrides both. */
 .fd-icon { color: var(--fd-mute); fill: currentColor; transition: color .3s; }
 .fd-icon-stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .fd-node.on .fd-icon { color: var(--fd-acc); }
+
+/* Zoom and download buttons, in a row above the picture */
+.fd-tools { display: flex; justify-content: flex-end; gap: 4px; margin-bottom: 8px; }
+.fd .fd-tools button { min-height: 36px; min-width: 36px; padding: 0 10px; font-size: 14px; background: var(--fd-box); }
+.fd .fd-tools button:disabled { opacity: .4; cursor: default; }
+/* Touch: one finger still scrolls the page until zoomed in; two fingers pinch */
+.fd-zoom .fd-fig > svg { touch-action: pan-x pan-y; }
+/* A drag pans; it must not select the words under it */
+.fd-zoom .fd-fig { -webkit-user-select: none; user-select: none; }
+.fd-zoomed .fd-fig > svg { touch-action: none; cursor: grab; }
+.fd-panning .fd-fig > svg { cursor: grabbing; }
+/* Tooltip over a node */
+.fd-tip {
+  position: absolute; z-index: 2; transform: translate(-50%, calc(-100% - 8px)); pointer-events: none;
+  max-width: 260px; padding: 8px 10px; border: 1px solid var(--fd-line); border-radius: 8px;
+  background: var(--fd-box); box-shadow: 0 4px 16px rgb(0 0 0 / .12); font-size: 13px; line-height: 1.4;
+}
+.fd-tip-st { margin-left: 8px; font-weight: 600; color: var(--fd-mute); }
+.fd-tip-st.fd-st-ok { color: var(--fd-ok); }
+.fd-tip-st.fd-st-warn { color: var(--fd-warn); }
+.fd-tip-st.fd-st-down { color: var(--fd-down); }
+.fd-tip-detail { margin-top: 2px; color: var(--fd-mute); white-space: pre-line; }
+/* A still map has no caption under it */
+.fd-still .fd-fig { height: clamp(360px, 50vw, 560px); }
+@media (max-width: 600px) { .fd-still .fd-fig { height: 560px; } }
 
 /* Progress through the steps; it sits where the line above the caption was */
 .fd-progress { margin-top: 28px; height: 2px; background: var(--fd-line); overflow: hidden; }

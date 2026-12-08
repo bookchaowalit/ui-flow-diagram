@@ -1,6 +1,18 @@
 "use client";
 
-import { createElement, type ReactNode, type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  createElement,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 /** One SVG child as [tag, attributes, children?] on a 24×24 grid (Lucide's icon node format). */
 export type FlowIconShape = readonly [tag: string, attrs: object, children?: readonly FlowIconShape[]];
@@ -18,6 +30,8 @@ export type FlowIcon = string | { readonly node: readonly FlowIconShape[] };
  * - `database`: a cylinder, for stored data
  */
 export type FlowShape = "pill" | "box" | "decision" | "database";
+/** Health of a node, from a monitor: drawn as a coloured badge, and on its border and lines */
+export type FlowStatus = "ok" | "warn" | "down" | "unknown";
 export type FlowNode = {
   id: string;
   name: string;
@@ -29,6 +43,18 @@ export type FlowNode = {
   shape?: FlowShape;
   /** A short second line under the name, such as "2 min" or "LINE OA" */
   note?: string;
+  /** Opens in a new tab when the node is clicked, such as the app's dashboard */
+  href?: string;
+  /** Shown in a tooltip when the pointer is on the node; new lines are kept */
+  detail?: string;
+};
+/** What a monitor knows about a node now. It changes often, so it is a prop of its own and not part of the spec. */
+export type FlowNodeState = {
+  status?: FlowStatus;
+  /** Replaces the node's note, such as "120 ms" */
+  note?: string;
+  /** Replaces the node's detail in the tooltip, such as the last check time */
+  detail?: string;
 };
 /** What travels along the lines in a step, in place of the plain dot: an icon in a bubble, a short word, or both. */
 export type FlowCarry = {
@@ -51,9 +77,16 @@ export type FlowStep = {
 export type FlowEdgeLabel = { from: string; to: string; text: string };
 /** A dashed box around some nodes, with a name at its top left, such as "Automated" */
 export type FlowGroup = { label: string; nodes: string[] };
-export type FlowSpec = { nodes: FlowNode[]; steps: FlowStep[]; edgeLabels?: FlowEdgeLabel[]; groups?: FlowGroup[] };
+export type FlowSpec = {
+  nodes: FlowNode[];
+  steps: FlowStep[];
+  /** Lines drawn always, besides the ones steps move along, such as which app calls which */
+  edges?: [string, string][];
+  edgeLabels?: FlowEdgeLabel[];
+  groups?: FlowGroup[];
+};
 
-/** Text of the controls. Defaults: Thai play/pause, English screen-reader labels. */
+/** Text of the controls. Defaults: Thai visible words, English screen-reader labels. */
 export type FlowLabels = {
   play?: string;
   pause?: string;
@@ -63,10 +96,24 @@ export type FlowLabels = {
   next?: string;
   /** Screen-reader label of each step dot; gets the step number from 1 */
   step?: (n: number) => string;
+  /** Screen-reader labels of the zoom buttons */
+  zoomIn?: string;
+  zoomOut?: string;
+  fit?: string;
+  /** Screen-reader labels of the download buttons */
+  saveSvg?: string;
+  savePng?: string;
+  /** Words for each status, in the tooltip and the screen-reader summary */
+  status?: Partial<Record<FlowStatus, string>>;
 };
 
 type Props = {
   spec: FlowSpec;
+  /**
+   * Play the steps, with the caption and controls under the picture (default).
+   * false: a still map with no steps, such as for a monitor.
+   */
+  animated?: boolean;
   /** Play when the diagram comes into view. Ignored when the user prefers reduced motion. */
   autoPlay?: boolean;
   /** ms for the dot to travel one edge */
@@ -80,6 +127,15 @@ type Props = {
   narrowAt?: number;
   /** Draw an arrowhead at the end of each line */
   arrows?: boolean;
+  /** Live state of nodes by id, such as from a monitor's status endpoint */
+  state?: Record<string, FlowNodeState>;
+  /**
+   * Zoom and pan: buttons, Ctrl/⌘ + wheel or a trackpad pinch, two-finger pinch, and dragging when zoomed in.
+   * Cells also get a minimum size, so a large map is drawn small and zoomed into rather than squeezed.
+   */
+  zoom?: boolean;
+  /** Show SVG and PNG download buttons; the value is the file name, without extension */
+  download?: string;
   ariaLabel?: string;
   labels?: FlowLabels;
   className?: string;
@@ -104,6 +160,12 @@ const LABEL_MIN_GAP = 24;
 const PRE_WIDE_W = 960;
 const PRE_ROW_H = 100;
 const PRE_NARROW = { w: 360, h: 520 };
+/** With zoom: smallest cell, and the most it zooms in */
+const MIN_CELL = { w: 170, h: 90 };
+const MAX_ZOOM = 6;
+/** Pointer movement (px) that makes a press a drag, not a click */
+const DRAG_PX = 4;
+const STATUS_WORDS: Record<FlowStatus, string> = { ok: "ปกติ", warn: "เตือน", down: "ล่ม", unknown: "ไม่ทราบ" };
 
 const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
@@ -200,19 +262,26 @@ type Layout = {
   icons: boolean;
 };
 
-/** Grid cells -> pixels for a box of w×h, transposed when narrow. */
-function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): Layout | null {
+/**
+ * Grid cells -> pixels for a box of w×h, transposed when narrow.
+ * With `min`, cells are at least that big, so the picture may be larger than the box (zoom shows it).
+ */
+function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean, notes: boolean, min?: { w: number; h: number }): Layout | null {
   if (!w || !h || !spec.nodes.length) return null;
   const nc = Math.max(...spec.nodes.map((x) => x.col)) + 1;
   const nr = Math.max(...spec.nodes.map((x) => x.row)) + 1;
   const C = narrow ? nr : nc, R = narrow ? nc : nr;
+  if (min) {
+    w = Math.max(w, C * min.w);
+    h = Math.max(h, R * min.h);
+  }
   const cw = w / C, rh = h / R;
   // Nodes get wider when any of them has an icon, so the text keeps the same room.
   // When cells are too narrow for icon and text, drop the icons and keep the text.
   const room = cw - 20;
   const icons = spec.nodes.some((x) => x.icon) && Math.min(132 + ICON_ROOM - 12, room) >= 120;
   const nw = Math.min(icons ? 132 + ICON_ROOM - 12 : 132, room);
-  const nh = spec.nodes.some((x) => x.note) ? NODE_H_NOTE : NODE_H;
+  const nh = notes ? NODE_H_NOTE : NODE_H;
   const pos: Record<string, { x: number; y: number }> = {};
   for (const node of spec.nodes) {
     const c = narrow ? node.row : node.col, r = narrow ? node.col : node.row;
@@ -220,7 +289,7 @@ function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): L
   }
   const edges: Edge[] = [];
   const seen = new Set<string>();
-  for (const [a, b] of spec.steps.flatMap((s) => s.edges)) {
+  for (const [a, b] of [...(spec.edges ?? []), ...spec.steps.flatMap((s) => s.edges)]) {
     const key = `${a}>${b}`;
     if (seen.has(key) || !pos[a] || !pos[b]) continue;
     seen.add(key);
@@ -250,6 +319,13 @@ function computeLayout(spec: FlowSpec, w: number, h: number, narrow: boolean): L
   return { w, h, pos, nw, nh, edges, icons };
 }
 
+/** Health of a line: down or warn when either end is */
+function edgeStatus(key: string, state?: Record<string, FlowNodeState>): "down" | "warn" | undefined {
+  if (!state) return undefined;
+  const ends = key.split(">").map((id) => state[id]?.status);
+  return ends.includes("down") ? "down" : ends.includes("warn") ? "warn" : undefined;
+}
+
 type FigureProps = {
   spec: FlowSpec;
   layout: Layout;
@@ -257,7 +333,11 @@ type FigureProps = {
   arrows: boolean;
   onNodes: Set<string>;
   onEdges: Set<string>;
+  state?: Record<string, FlowNodeState>;
   className?: string;
+  /** Part of the picture to show (zoom); default the whole picture */
+  viewBox?: string;
+  svgRef?: Ref<SVGSVGElement>;
   /** Moving dots, only on the measured (live) figure */
   dots?: ReactNode;
   pathRef?: (key: string) => Ref<SVGPathElement>;
@@ -265,18 +345,39 @@ type FigureProps = {
   onNodeClick?: (id: string) => void;
   /** Nodes that some step lights, so a click on them goes somewhere */
   linked?: Set<string>;
+  /** Live figure only: the pointer or focus came onto a node (id) or left it (null) */
+  onNodeHover?: (id: string | null) => void;
 };
 
-function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, dots, pathRef, onNodeClick, linked }: FigureProps) {
+function Figure({
+  spec,
+  layout,
+  ariaLabel,
+  arrows,
+  onNodes,
+  onEdges,
+  state,
+  className,
+  viewBox,
+  svgRef,
+  dots,
+  pathRef,
+  onNodeClick,
+  linked,
+  onNodeHover,
+}: FigureProps) {
   // Marker ids must be unique on the page; useId's own characters are not all safe inside url(#...).
   const id = `fd${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  // Labels name lines that a step moves along; a label for any other pair is not drawn.
+  // Labels name lines that are drawn; a label for any other pair is not drawn.
   const edgeLabel = new Map((spec.edgeLabels ?? []).map((l) => [`${l.from}>${l.to}`, l.text]));
+  const health = new Map(layout.edges.map((e) => [e.key, edgeStatus(e.key, state)]));
+  // One arrowhead per line colour; warn and down only when some line has them
+  const kinds = ["", "-on", ...(["warn", "down"] as const).filter((s) => [...health.values()].includes(s)).map((s) => `-${s}`)];
   return (
-    <svg viewBox={`0 0 ${layout.w} ${layout.h}`} role="img" aria-label={ariaLabel} className={className}>
+    <svg ref={svgRef} viewBox={viewBox ?? `0 0 ${layout.w} ${layout.h}`} role="img" aria-label={ariaLabel} className={className}>
       {arrows && (
         <defs>
-          {["", "-on"].map((s) => (
+          {kinds.map((s) => (
             <marker
               key={s}
               id={`${id}${s}`}
@@ -288,7 +389,7 @@ function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, 
               markerUnits="userSpaceOnUse"
               orient="auto"
             >
-              <path d="M0,1 L10,5 L0,9 z" className={s ? "fd-arrow on" : "fd-arrow"} />
+              <path d="M0,1 L10,5 L0,9 z" className={s ? `fd-arrow ${s.slice(1)}` : "fd-arrow"} />
             </marker>
           ))}
         </defs>
@@ -317,13 +418,16 @@ function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, 
       <g>
         {layout.edges.map(({ key, d }) => {
           const on = onEdges.has(key);
+          const st = health.get(key);
+          // A line to a broken node shows it even while a step lights the line
+          const marker = st ? `-${st}` : on ? "-on" : "";
           return (
             <path
               key={key}
               ref={pathRef?.(key)}
               d={d}
-              className={on ? "fd-edge on" : "fd-edge"}
-              markerEnd={arrows ? `url(#${id}${on ? "-on" : ""})` : undefined}
+              className={`fd-edge${on ? " on" : ""}${st ? ` ${st}` : ""}`}
+              markerEnd={arrows ? `url(#${id}${marker})` : undefined}
             />
           );
         })}
@@ -360,26 +464,47 @@ function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, 
       <g>
         {spec.nodes.map((node) => {
           const p = layout.pos[node.id];
-          const link = onNodeClick && linked?.has(node.id);
+          const live = state?.[node.id];
+          const note = live?.note ?? node.note;
+          // A link opens the node's page; otherwise a click goes to the node's first step
+          const step = !node.href && onNodeClick && linked?.has(node.id);
           // With an icon, centre the text in the space to its right
           const tx = layout.icons && node.icon ? p.x + (ICON_ROOM - 12) / 2 : p.x;
           let cls = onNodes.has(node.id) ? "fd-node on" : "fd-node";
-          if (link) cls += " fd-link";
-          return (
-            <g key={node.id} className={cls} onClick={link ? () => onNodeClick?.(node.id) : undefined}>
+          if (step || node.href) cls += " fd-link";
+          if (live?.status) cls += ` fd-st-${live.status}`;
+          const hover = onNodeHover
+            ? {
+                onPointerEnter: () => onNodeHover(node.id),
+                onPointerLeave: () => onNodeHover(null),
+                onFocus: () => onNodeHover(node.id),
+                onBlur: () => onNodeHover(null),
+              }
+            : {};
+          const body = (
+            <g key={node.id} className={cls} onClick={step ? () => onNodeClick?.(node.id) : undefined} {...hover}>
               <Shape shape={node.shape} x={p.x} y={p.y} w={layout.nw} h={layout.nh} />
               {layout.icons && node.icon && (
                 <Icon icon={node.icon} x={p.x - layout.nw / 2 + 12} y={p.y - ICON / 2} size={ICON} color={node.iconColor} />
               )}
-              <text className="fd-name" x={tx} y={node.note ? p.y - 1 : p.y + 5} textAnchor="middle">
+              <text className="fd-name" x={tx} y={note ? p.y - 1 : p.y + 5} textAnchor="middle">
                 {node.name}
               </text>
-              {node.note && (
+              {note && (
                 <text className="fd-note" x={tx} y={p.y + 15} textAnchor="middle">
-                  {node.note}
+                  {note}
                 </text>
               )}
+              {/* A badge on the top border, so the status shows whatever the shape */}
+              {live?.status && <circle className="fd-badge" cx={p.x + layout.nw / 2 - 16} cy={p.y - layout.nh / 2} r={5} />}
             </g>
+          );
+          return node.href ? (
+            <a key={node.id} href={node.href} target="_blank" rel="noopener noreferrer" aria-label={node.name}>
+              {body}
+            </a>
+          ) : (
+            body
           );
         })}
       </g>
@@ -389,22 +514,113 @@ function Figure({ spec, layout, ariaLabel, arrows, onNodes, onEdges, className, 
   );
 }
 
+/** Style properties copied into a downloaded picture, which has no stylesheet */
+const SNAPSHOT_STYLES = [
+  "fill",
+  "stroke",
+  "stroke-width",
+  "stroke-dasharray",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "paint-order",
+  "opacity",
+  "color",
+  "font-family",
+  "font-size",
+  "font-weight",
+];
+
+/** The whole picture as a standalone SVG file: styles written on each element, no moving dots, the page background behind. */
+function snapshot(svg: SVGSVGElement, w: number, h: number): string {
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  const from = [svg, ...svg.querySelectorAll("*")];
+  const to = [copy, ...copy.querySelectorAll("*")];
+  from.forEach((el, i) => {
+    const cs = getComputedStyle(el);
+    const out = to[i] as SVGElement;
+    for (const p of SNAPSHOT_STYLES) {
+      const v = cs.getPropertyValue(p);
+      if (v) out.style.setProperty(p, v);
+    }
+    out.style.removeProperty("transition");
+  });
+  copy.querySelectorAll(".fd-dot").forEach((el) => el.remove());
+  copy.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  copy.setAttribute("width", String(w));
+  copy.setAttribute("height", String(h));
+  copy.removeAttribute("class");
+  const bg = getComputedStyle(svg.closest(".fd") ?? svg).getPropertyValue("--fd-box").trim() || "#ffffff";
+  const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  rect.setAttribute("width", "100%");
+  rect.setAttribute("height", "100%");
+  rect.setAttribute("fill", bg);
+  copy.insertBefore(rect, copy.firstChild);
+  return new XMLSerializer().serializeToString(copy);
+}
+
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function download(svg: SVGSVGElement, w: number, h: number, name: string, format: "svg" | "png") {
+  const text = snapshot(svg, w, h);
+  if (format === "svg") return saveBlob(new Blob([text], { type: "image/svg+xml" }), `${name}.svg`);
+  // PNG at twice the size, so it stays sharp on high-density screens and in documents
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = w * 2;
+    canvas.height = h * 2;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(2, 2);
+    ctx.drawImage(img, 0, 0, w, h);
+    canvas.toBlob((b) => b && saveBlob(b, `${name}.png`), "image/png");
+  };
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+}
+
+type View = { x: number; y: number; z: number };
+const FIT: View = { x: 0, y: 0, z: 1 };
+
+/** Keep the zoom in range and the visible part inside the picture */
+function clampView(v: View, w: number, h: number): View {
+  const z = Math.min(MAX_ZOOM, Math.max(1, v.z));
+  const vw = w / z, vh = h / z;
+  return { z, x: Math.min(Math.max(0, v.x), w - vw), y: Math.min(Math.max(0, v.y), h - vh) };
+}
+
 export default function FlowDiagram({
   spec,
+  animated: animatedProp = true,
   autoPlay = true,
   travelMs = 2000,
   holdMs = 1200,
   narrowAt = 600,
   arrows = true,
+  state,
+  zoom = false,
+  download: fileName,
   ariaLabel = "Animated flow diagram",
   labels,
   className,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [visible, setVisible] = useState(false);
+  const [view, setView] = useState<View>(FIT);
+  const [panning, setPanning] = useState(false);
+  const [tip, setTip] = useState<string | null>(null);
   const reduce = useRef(false);
   const playingRef = useRef(false);
   playingRef.current = playing;
@@ -416,20 +632,28 @@ export default function FlowDiagram({
   const t = useRef(0);
 
   const n = spec.steps.length;
-  const current = spec.steps[step] ?? { edges: [], text: "" };
+  // A spec with no steps has nothing to play
+  const animated = animatedProp && n > 0;
+  const current = (animated && spec.steps[step]) || { edges: [], text: "" };
+  const words = { ...STATUS_WORDS, ...labels?.status };
   const L = {
     play: labels?.play ?? "เล่น",
     pause: labels?.pause ?? "หยุด",
     prev: labels?.prev ?? "Previous step",
     next: labels?.next ?? "Next step",
     step: labels?.step ?? ((i: number) => `Step ${i}`),
+    zoomIn: labels?.zoomIn ?? "Zoom in",
+    zoomOut: labels?.zoomOut ?? "Zoom out",
+    fit: labels?.fit ?? "Show all",
+    saveSvg: labels?.saveSvg ?? "Download as SVG",
+    savePng: labels?.savePng ?? "Download as PNG",
   };
 
   // reduced-motion + autoplay
   useEffect(() => {
     reduce.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setPlaying(autoPlay && !reduce.current);
-  }, [autoPlay]);
+    setPlaying(animated && autoPlay && !reduce.current);
+  }, [autoPlay, animated]);
 
   // track container size and whether it is on screen
   useEffect(() => {
@@ -452,29 +676,38 @@ export default function FlowDiagram({
   // reset step if the spec changes
   useEffect(() => setStep(0), [spec]);
 
-  const go = (i: number) => setStep(((i % n) + n) % n);
+  const go = (i: number) => n && setStep(((i % n) + n) % n);
 
   // a new step starts its dots from the beginning; when stopped with reduced motion, show them part way
   useEffect(() => {
     t.current = reduce.current && !playingRef.current ? travelMs * 0.6 : 0;
   }, [step, travelMs]);
 
-  const layout = useMemo(() => computeLayout(spec, size.w, size.h, size.w < narrowAt), [size, spec, narrowAt]);
+  // Live notes can add a second line; then every node gets taller
+  const notes = spec.nodes.some((x) => x.note || state?.[x.id]?.note);
+  const layout = useMemo(
+    () => computeLayout(spec, size.w, size.h, size.w < narrowAt, notes, zoom ? MIN_CELL : undefined),
+    [size, spec, narrowAt, notes, zoom],
+  );
   // The first frame, drawn on the server and before the box is measured: still, at step 1.
   const pre = useMemo(
     () =>
       layout
         ? null
         : {
-            wide: computeLayout(spec, PRE_WIDE_W, (Math.max(0, ...spec.nodes.map((x) => x.row)) + 1) * PRE_ROW_H, false),
-            narrow: computeLayout(spec, PRE_NARROW.w, PRE_NARROW.h, true),
+            wide: computeLayout(spec, PRE_WIDE_W, (Math.max(0, ...spec.nodes.map((x) => x.row)) + 1) * PRE_ROW_H, false, notes),
+            narrow: computeLayout(spec, PRE_NARROW.w, PRE_NARROW.h, true, notes),
           },
-    [layout, spec],
+    [layout, spec, notes],
   );
 
+  // A new picture size shows the whole picture again
+  useEffect(() => setView(FIT), [layout?.w, layout?.h]);
+
   // Animation loop. It runs only while playing and on screen; otherwise it draws one frame and stops.
-  const run = playing && visible;
+  const run = animated && playing && visible;
   useEffect(() => {
+    if (!animated) return;
     let raf = 0, last = 0;
     const draw = () => {
       // Progress bar: how far through all the steps, moving through the current one while it plays
@@ -504,12 +737,113 @@ export default function FlowDiagram({
     };
     raf = requestAnimationFrame(run ? tick : draw);
     return () => cancelAnimationFrame(raf);
-  }, [run, step, layout, spec, n, travelMs, holdMs]);
+  }, [animated, run, step, layout, spec, n, travelMs, holdMs]);
+
+  // --- zoom and pan ---
+  // How the picture sits in the box: scale at zoom 1, and the empty margin around it
+  const fit = layout && size.w ? Math.min(size.w / layout.w, size.h / layout.h) : 1;
+  const ox = layout ? (size.w - layout.w * fit) / 2 : 0;
+  const oy = layout ? (size.h - layout.h * fit) / 2 : 0;
+  /** Zoom by `k` around a point of the box (px from its top left), which stays where it is */
+  const zoomAt = (k: number, px = size.w / 2, py = size.h / 2) => {
+    if (!layout) return;
+    setView((v) => {
+      const wx = v.x + (px - ox) / (fit * v.z), wy = v.y + (py - oy) / (fit * v.z);
+      const z = Math.min(MAX_ZOOM, Math.max(1, v.z * k));
+      return clampView({ z, x: wx - (px - ox) / (fit * z), y: wy - (py - oy) / (fit * z) }, layout.w, layout.h);
+    });
+  };
+  const zoomRef = useRef(zoomAt);
+  zoomRef.current = zoomAt;
+
+  // Ctrl/⌘ + wheel and trackpad pinch zoom; a plain wheel still scrolls the page.
+  // React's wheel listener cannot stop the page zooming, so this one is added by hand.
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!zoom || !el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      zoomRef.current(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoom]);
+
+  // Pointers held on the picture: one drags (when zoomed in), two pinch
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const moved = useRef(0);
+  const dragged = useRef(false);
+  const local = (e: ReactPointerEvent) => {
+    const r = boxRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const pan = zoom
+    ? {
+        onPointerDown: (e: ReactPointerEvent) => {
+          pointers.current.set(e.pointerId, local(e));
+          moved.current = 0;
+          dragged.current = false;
+        },
+        onPointerMove: (e: ReactPointerEvent) => {
+          const prev = pointers.current.get(e.pointerId);
+          if (!prev || !layout) return;
+          const p = local(e);
+          if (pointers.current.size === 2) {
+            const [other] = [...pointers.current].filter(([id]) => id !== e.pointerId).map(([, q]) => q);
+            const before = Math.hypot(prev.x - other.x, prev.y - other.y);
+            const after = Math.hypot(p.x - other.x, p.y - other.y);
+            if (before > 0) zoomAt(after / before, (p.x + other.x) / 2, (p.y + other.y) / 2);
+            dragged.current = true;
+          } else if (view.z > 1) {
+            moved.current += Math.abs(p.x - prev.x) + Math.abs(p.y - prev.y);
+            if (moved.current > DRAG_PX) {
+              if (!dragged.current) {
+                dragged.current = true;
+                setPanning(true);
+                setTip(null);
+                // Keep the drag going when the pointer leaves the box
+                try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* not all pointers can be captured */ }
+              }
+              const s = fit * view.z;
+              setView((v) => clampView({ ...v, x: v.x - (p.x - prev.x) / s, y: v.y - (p.y - prev.y) / s }, layout.w, layout.h));
+            }
+          }
+          pointers.current.set(e.pointerId, p);
+        },
+        onPointerUp: (e: ReactPointerEvent) => {
+          pointers.current.delete(e.pointerId);
+          setPanning(false);
+        },
+        onPointerCancel: (e: ReactPointerEvent) => {
+          pointers.current.delete(e.pointerId);
+          setPanning(false);
+        },
+        // A drag ends with a click on whatever is under the pointer; that click is not meant
+        onClickCapture: (e: ReactMouseEvent) => {
+          if (!dragged.current) return;
+          dragged.current = false;
+          e.preventDefault();
+          e.stopPropagation();
+        },
+      }
+    : {};
+  const viewBox = zoom && layout ? `${view.x} ${view.y} ${layout.w / view.z} ${layout.h / view.z}` : undefined;
 
   const onNodes = new Set(current.nodes ?? []);
   for (const [a, b] of current.edges) { onNodes.add(a); onNodes.add(b); }
   const onEdges = new Set(current.edges.map(([a, b]) => `${a}>${b}`));
-  const common = { spec, ariaLabel, arrows, onNodes, onEdges };
+
+  // Screen readers cannot see colours: name the nodes that are down or warn in the picture's label
+  let label = ariaLabel;
+  if (state) {
+    for (const s of ["down", "warn"] as const) {
+      const names = spec.nodes.filter((x) => state[x.id]?.status === s).map((x) => x.name);
+      if (names.length) label += `. ${words[s]}: ${names.join(", ")}`;
+    }
+  }
+  const common = { spec, ariaLabel: label, arrows, onNodes, onEdges, state };
   // First step that lights each node, for clicks on nodes
   const firstStep = useMemo(() => {
     const m = new Map<string, number>();
@@ -520,21 +854,60 @@ export default function FlowDiagram({
   }, [spec]);
   const linked = useMemo(() => new Set(firstStep.keys()), [firstStep]);
 
+  // Tooltip: over the node, in box pixels
+  const tipNode = tip ? spec.nodes.find((x) => x.id === tip) : undefined;
+  const tipLive = tipNode ? state?.[tipNode.id] : undefined;
+  const tipDetail = tipLive?.detail ?? tipNode?.detail;
+  const tipPos = tipNode && layout ? layout.pos[tipNode.id] : undefined;
+  const showTip = tipNode && tipPos && (tipDetail || tipLive?.status);
+
+  const keys = (e: ReactKeyboardEvent) => {
+    if (animated && e.key === "ArrowRight") go(step + 1);
+    else if (animated && e.key === "ArrowLeft") go(step - 1);
+    else if (zoom && (e.key === "+" || e.key === "=")) zoomAt(1.5);
+    else if (zoom && e.key === "-") zoomAt(1 / 1.5);
+    else if (zoom && e.key === "0") setView(FIT);
+  };
+
+  let rootCls = "fd";
+  if (!animated) rootCls += " fd-still";
+  if (zoom) rootCls += " fd-zoom";
+  if (zoom && view.z > 1) rootCls += " fd-zoomed";
+  if (panning) rootCls += " fd-panning";
+  if (className) rootCls += ` ${className}`;
+
   return (
-    <div
-      className={`fd ${className ?? ""}`}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowRight") go(step + 1);
-        else if (e.key === "ArrowLeft") go(step - 1);
-      }}
-    >
-      <div className="fd-fig" ref={boxRef}>
+    <div className={rootCls} onKeyDown={keys}>
+      {/* Above the picture, so they never cover a node. Drawn from the first frame so the picture does not move
+          down when the page's JavaScript runs; they work once it has. */}
+      {(zoom || fileName) && (
+        <div className="fd-tools">
+          {zoom && (
+            <>
+              <button type="button" onClick={() => zoomAt(1.5)} aria-label={L.zoomIn} disabled={!layout || view.z >= MAX_ZOOM}>+</button>
+              <button type="button" onClick={() => zoomAt(1 / 1.5)} aria-label={L.zoomOut} disabled={view.z <= 1}>−</button>
+              <button type="button" onClick={() => setView(FIT)} aria-label={L.fit} disabled={view.z <= 1}>⤢</button>
+            </>
+          )}
+          {fileName && (
+            <>
+              <button type="button" aria-label={L.saveSvg} disabled={!layout} onClick={() => layout && svgRef.current && download(svgRef.current, layout.w, layout.h, fileName, "svg")}>SVG</button>
+              <button type="button" aria-label={L.savePng} disabled={!layout} onClick={() => layout && svgRef.current && download(svgRef.current, layout.w, layout.h, fileName, "png")}>PNG</button>
+            </>
+          )}
+        </div>
+      )}
+
+      <div className="fd-fig" ref={boxRef} {...pan}>
         {layout ? (
           <Figure
             {...common}
             layout={layout}
-            linked={linked}
-            onNodeClick={(id) => go(firstStep.get(id) ?? step)}
+            viewBox={viewBox}
+            svgRef={svgRef}
+            linked={animated ? linked : undefined}
+            onNodeClick={animated ? (id) => go(firstStep.get(id) ?? step) : undefined}
+            onNodeHover={setTip}
             pathRef={(key) => (el) => { pathRefs.current[key] = el; }}
             dots={current.edges.map((_, i) => (
               <g key={`${step}-${i}`} ref={(el) => { dotRefs.current[i] = el; }} className="fd-dot">
@@ -548,33 +921,52 @@ export default function FlowDiagram({
             {pre?.narrow && <Figure {...common} layout={pre.narrow} className="fd-pre fd-pre-narrow" />}
           </>
         )}
+
+        {showTip && layout && (
+          <div
+            className="fd-tip"
+            role="tooltip"
+            style={{
+              left: ox + (tipPos.x - view.x) * fit * view.z,
+              top: oy + (tipPos.y - layout.nh / 2 - view.y) * fit * view.z,
+            }}
+          >
+            <b>{tipNode.name}</b>
+            {tipLive?.status && <span className={`fd-tip-st fd-st-${tipLive.status}`}>{words[tipLive.status]}</span>}
+            {tipDetail && <div className="fd-tip-detail">{tipDetail}</div>}
+          </div>
+        )}
       </div>
 
-      <div className="fd-progress" aria-hidden="true">
-        {/* While playing, the loop moves it through the step; stopped, it shows the whole step */}
-        <div ref={barRef} className="fd-bar" style={{ transform: `scaleX(${n ? (step + (run ? 0 : 1)) / n : 0})` }} />
-      </div>
+      {animated && (
+        <>
+          <div className="fd-progress" aria-hidden="true">
+            {/* While playing, the loop moves it through the step; stopped, it shows the whole step */}
+            <div ref={barRef} className="fd-bar" style={{ transform: `scaleX(${n ? (step + (run ? 0 : 1)) / n : 0})` }} />
+          </div>
 
-      <div className="fd-foot">
-        {/* Read out only steps the user picks: while playing, a change every few seconds would talk over everything. */}
-        <div className="fd-cap" aria-live={playing ? "off" : "polite"}>
-          <div className="fd-n">{step + 1} / {n}</div>
-          <p>{current.text}</p>
-        </div>
-        <div className="fd-ctl">
-          <button type="button" onClick={() => go(step - 1)} aria-label={L.prev}>←</button>
-          <button type="button" className="fd-play" onClick={() => setPlaying((v) => !v)}>
-            {playing ? L.pause : L.play}
-          </button>
-          <button type="button" onClick={() => go(step + 1)} aria-label={L.next}>→</button>
-        </div>
-      </div>
+          <div className="fd-foot">
+            {/* Read out only steps the user picks: while playing, a change every few seconds would talk over everything. */}
+            <div className="fd-cap" aria-live={playing ? "off" : "polite"}>
+              <div className="fd-n">{step + 1} / {n}</div>
+              <p>{current.text}</p>
+            </div>
+            <div className="fd-ctl">
+              <button type="button" onClick={() => go(step - 1)} aria-label={L.prev}>←</button>
+              <button type="button" className="fd-play" onClick={() => setPlaying((v) => !v)}>
+                {playing ? L.pause : L.play}
+              </button>
+              <button type="button" onClick={() => go(step + 1)} aria-label={L.next}>→</button>
+            </div>
+          </div>
 
-      <div className="fd-dots">
-        {spec.steps.map((_, i) => (
-          <button key={i} type="button" aria-label={L.step(i + 1)} aria-current={i === step} onClick={() => go(i)} />
-        ))}
-      </div>
+          <div className="fd-dots">
+            {spec.steps.map((_, i) => (
+              <button key={i} type="button" aria-label={L.step(i + 1)} aria-current={i === step} onClick={() => go(i)} />
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }

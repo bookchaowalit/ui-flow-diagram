@@ -7,7 +7,9 @@ export type {
   FlowIconShape,
   FlowLabels,
   FlowNode,
+  FlowNodeState,
   FlowShape,
+  FlowStatus,
   FlowStep,
   FlowSpec,
 } from "./FlowDiagram";
