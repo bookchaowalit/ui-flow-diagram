@@ -7,7 +7,7 @@ A minimal animated flow diagram for React 18+. Boxes, lines, and a dot that trav
 Install it from GitHub by tag:
 
 ```bash
-npm i github:bookchaowalit/ui-flow-diagram#v0.6.0
+npm i github:bookchaowalit/ui-flow-diagram#v0.6.1
 ```
 
 npm runs `prepare`, which builds `dist/` during install. The repository is public, so this works on Vercel and in CI with no token.
