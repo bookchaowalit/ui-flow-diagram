@@ -33,6 +33,7 @@
     "@lucide/icons": "1.88.0",
     "@types/react": "18.3.12",
     "@types/react-dom": "18.3.7",
+    "esbuild": "0.28.2",
     "jsdom": "31.0.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
@@ -40,5 +41,10 @@
     "tsup": "8.5.1",
     "typescript": "5.6.3",
     "vitest": "5.1.2"
+  },
+  "overrides": {
+    "tsup": {
+      "esbuild": "$esbuild"
+    }
   }
 }
